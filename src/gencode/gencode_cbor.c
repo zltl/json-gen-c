@@ -1075,7 +1075,6 @@ static void cb_gen_oneof_pack(struct oneof_container *oc, sstr_t source) {
         sstr_cstr(oc->name), sstr_cstr(oc->name));
 
     struct oneof_variant *var = oc->variants;
-    int i = 0;
     while (var) {
         sstr_printf_append(source,
             "    case %s_%s:\n"
@@ -1083,7 +1082,6 @@ static void cb_gen_oneof_pack(struct oneof_container *oc, sstr_t source) {
             "        break;\n",
             sstr_cstr(oc->name), sstr_cstr(var->name),
             sstr_cstr(var->struct_type_name), sstr_cstr(var->name));
-        i++;
         var = var->next;
     }
 
