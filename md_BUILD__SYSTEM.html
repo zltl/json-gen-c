@@ -92,18 +92,20 @@ Useful Targets</h2>
 <tr class="markdownTableRowEven">
 <td class="markdownTableBodyNone"><span class="tt">make benchmark-repro</span>  </td><td class="markdownTableBodyNone">Install deps + build <span class="tt">yyjson</span> + run release benchmarks (<span class="tt">-O2 -DNDEBUG</span>)  </td></tr>
 <tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">make benchmark-plot</span>  </td><td class="markdownTableBodyNone">Run benchmarks (5 repetitions) and regenerate <span class="tt">doc/benchmark_chart.png</span>  </td></tr>
+<tr class="markdownTableRowEven">
 <td class="markdownTableBodyNone"><span class="tt">make debug</span>  </td><td class="markdownTableBodyNone">Debug build (<span class="tt">-O0 -g -DDEBUG</span>)  </td></tr>
-<tr class="markdownTableRowEven">
+<tr class="markdownTableRowOdd">
 <td class="markdownTableBodyNone"><span class="tt">make sanitize</span>  </td><td class="markdownTableBodyNone">AddressSanitizer + UndefinedBehaviorSanitizer build (<span class="tt">JSON_SANITIZE=1</span>)  </td></tr>
-<tr class="markdownTableRowOdd">
+<tr class="markdownTableRowEven">
 <td class="markdownTableBodyNone"><span class="tt">make fuzz</span>  </td><td class="markdownTableBodyNone">Build Clang libFuzzer harnesses under <span class="tt">fuzz/</span>  </td></tr>
-<tr class="markdownTableRowEven">
+<tr class="markdownTableRowOdd">
 <td class="markdownTableBodyNone"><span class="tt">make doxygen</span>  </td><td class="markdownTableBodyNone">Generate HTML documentation under <span class="tt">build/doc/html/</span>  </td></tr>
-<tr class="markdownTableRowOdd">
-<td class="markdownTableBodyNone"><span class="tt">make install</span> / <span class="tt">uninstall</span>  </td><td class="markdownTableBodyNone">Install/remove binary and gzipped man page  </td></tr>
 <tr class="markdownTableRowEven">
-<td class="markdownTableBodyNone"><span class="tt">make clean</span>  </td><td class="markdownTableBodyNone">Remove all build artifacts across root, examples, tests, benchmarks, and fuzz  </td></tr>
+<td class="markdownTableBodyNone"><span class="tt">make install</span> / <span class="tt">uninstall</span>  </td><td class="markdownTableBodyNone">Install/remove binary and gzipped man page  </td></tr>
 <tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">make clean</span>  </td><td class="markdownTableBodyNone">Remove all build artifacts across root, examples, tests, benchmarks, and fuzz  </td></tr>
+<tr class="markdownTableRowEven">
 <td class="markdownTableBodyNone"><span class="tt">make show-config</span>  </td><td class="markdownTableBodyNone">Print active compiler, version, and build flags  </td></tr>
 </table>
 <h1 class="doxsection"><a class="anchor" id="autotoc_md43"></a>
