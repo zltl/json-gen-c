@@ -179,3 +179,57 @@ TEST_F(CompatCheckTest, AddEnumSafe) {
     ASSERT_EQ(0, parse_new("struct Foo { int x; }\nenum Color { RED }"));
     EXPECT_EQ(0, run_check());
 }
+
+TEST_F(CompatCheckTest, ChangeJsonWireKeyBreaking) {
+    ASSERT_EQ(0, parse_old("struct Foo { @json \"old_k\" int x; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { @json \"new_k\" int x; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, ChangeMapValueTypeBreaking) {
+    ASSERT_EQ(0, parse_old("struct Foo { map<sstr_t, int> m; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { map<sstr_t, long> m; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, ChangeFixedArraySizeBreaking) {
+    ASSERT_EQ(0, parse_old("struct Foo { int arr[4]; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { int arr[8]; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, OptionalToRequiredBreaking) {
+    ASSERT_EQ(0, parse_old("struct Foo { optional int x; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { int x; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, NullableToNonNullableBreaking) {
+    ASSERT_EQ(0, parse_old("struct Foo { nullable int x; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { int x; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, ChangeDefaultValueIsSafeInfo) {
+    ASSERT_EQ(0, parse_old("struct Foo { int x = 10; }"));
+    ASSERT_EQ(0, parse_new("struct Foo { int x = 20; }"));
+    EXPECT_EQ(0, run_check());
+}
+
+TEST_F(CompatCheckTest, ChangeOneofTagBreaking) {
+    ASSERT_EQ(0, parse_old("struct A { int a; }\noneof U { @tag \"type\" A va; }"));
+    ASSERT_EQ(0, parse_new("struct A { int a; }\noneof U { @tag \"kind\" A va; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, ChangeOneofVariantTypeBreaking) {
+    ASSERT_EQ(0, parse_old("struct A { int a; }\nstruct B { int b; }\noneof U { A v; }"));
+    ASSERT_EQ(0, parse_new("struct A { int a; }\nstruct B { int b; }\noneof U { B v; }"));
+    EXPECT_EQ(1, run_check());
+}
+
+TEST_F(CompatCheckTest, ReorderEnumValuesBreaking) {
+    ASSERT_EQ(0, parse_old("enum Color { RED, GREEN, BLUE }"));
+    ASSERT_EQ(0, parse_new("enum Color { GREEN, RED, BLUE }"));
+    EXPECT_EQ(1, run_check());
+}
