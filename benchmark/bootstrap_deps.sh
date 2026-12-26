@@ -44,6 +44,7 @@ install_apt_packages() {
         build-essential
         cmake
         pkg-config
+        xxd
         libcjson-dev
         libjansson-dev
         libjson-c-dev

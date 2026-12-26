@@ -23,6 +23,7 @@ static void BM_jansson_marshal_scalar(benchmark::State& s) {
         json_object_set_new(r, "float_val", json_real(4.0));
         json_object_set_new(r, "sstr_val", json_string("hello this is string"));
         char *o = json_dumps(r, JSON_COMPACT);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         free(o);
         json_decref(r);
@@ -66,6 +67,7 @@ static void BM_jansson_marshal_nested(benchmark::State& s) {
         json_object_set_new(w, "zip", json_string("60601"));
         json_object_set_new(r, "work_addr", w);
         char *o = json_dumps(r, JSON_COMPACT);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         free(o);
         json_decref(r);
@@ -109,6 +111,7 @@ static void BM_jansson_marshal_string_heavy(benchmark::State& s) {
         json_object_set_new(r, "company", json_string("Acme Corporation International"));
         json_object_set_new(r, "title", json_string("Principal Software Engineer"));
         char *o = json_dumps(r, JSON_COMPACT);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         free(o);
         json_decref(r);

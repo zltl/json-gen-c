@@ -23,6 +23,7 @@ static void BM_jsonc_marshal_scalar(benchmark::State& s) {
         json_object_object_add(r, "float_val", json_object_new_double(4.0));
         json_object_object_add(r, "sstr_val", json_object_new_string("hello this is string"));
         const char *o = json_object_to_json_string_ext(r, JSON_C_TO_STRING_PLAIN);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         json_object_put(r);
     }
@@ -71,6 +72,7 @@ static void BM_jsonc_marshal_nested(benchmark::State& s) {
         json_object_object_add(w, "zip", json_object_new_string("60601"));
         json_object_object_add(r, "work_addr", w);
         const char *o = json_object_to_json_string_ext(r, JSON_C_TO_STRING_PLAIN);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         json_object_put(r);
     }
@@ -123,6 +125,7 @@ static void BM_jsonc_marshal_string_heavy(benchmark::State& s) {
         json_object_object_add(r, "company", json_object_new_string("Acme Corporation International"));
         json_object_object_add(r, "title", json_object_new_string("Principal Software Engineer"));
         const char *o = json_object_to_json_string_ext(r, JSON_C_TO_STRING_PLAIN);
+        benchmark::DoNotOptimize(o);
         t += strlen(o);
         json_object_put(r);
     }
