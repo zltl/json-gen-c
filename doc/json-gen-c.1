@@ -1,8 +1,8 @@
 .\" Manpage for json-gen-c.
 .\" Contact liaotonglang@gmail.com to correct errors or typos.
-.TH json\-gen\-c 1 "15 Mar 2026" "v0.9.0" "json-gen-c man page"
+.TH json\-gen\-c 1 "25 Dec 2026" "v1.2.0" "json-gen-c man page"
 .SH NAME
-json\-gen\-c \- generate C code for JSON serialization and deserialization
+json\-gen\-c \- schema\-first JSON, MessagePack, and CBOR code generator for C, C++, Rust, and Go
 .SH SYNOPSIS
 .B json\-gen\-c
 .B \-in
@@ -11,6 +11,24 @@ json\-gen\-c \- generate C code for JSON serialization and deserialization
 .IR output_dir ]
 .RB [ \-\-format
 .IR json | msgpack | cbor ]
+.RB [ \-\-cpp\-wrapper ]
+.RB [ \-\-rust ]
+.RB [ \-\-go ]
+.RB [ \-\-go\-package
+.IR name ]
+.br
+.B json\-gen\-c
+.B \-\-validate\-only
+.B \-in
+.I input_file
+.br
+.B json\-gen\-c
+.B \-\-check\-compat
+.I old_schema
+.I new_schema
+.br
+.B json\-gen\-c
+.B \-\-lsp
 .br
 .B json\-gen\-c
 .BR \-h | \-\-help
@@ -20,385 +38,170 @@ json\-gen\-c \- generate C code for JSON serialization and deserialization
 .SH DESCRIPTION
 .B json\-gen\-c
 reads a schema definition file (\f[C].json\-gen\-c\f[R]) containing
-struct, enum, and oneof declarations and generates C source code to
-serialize (marshal) C structs to JSON and deserialize (unmarshal) JSON
-back to C structs.
+struct, enum, and oneof declarations and generates completely standalone,
+zero\-dependency C11 code to serialize (marshal/pack) and deserialize
+(unmarshal/unpack) data in JSON, MessagePack, or CBOR (RFC 8949) formats.
 .PP
-The generated code supports nested structs, enums, tagged unions
-(oneof), dynamic and fixed\-size arrays, key\-value maps, optional and
-nullable fields, JSON field aliases, default values, and precise\-width
-integer types.
-.SH SCHEMA SYNTAX
-Schema files use a C\-like syntax with additional keywords.
-Comments are supported in both \f[C]//\f[R] single\-line and
-\f[C]/* */\f[R] multi\-line forms.
-.SS Struct Definitions
-.IP
-.nf
-\f[C]
-struct Person {
-    int id;
-    sstr_t name;
-    Address addr;
-}
-\f[R]
-.fi
+It can also emit a C++17 RAII wrapper header, a Rust \f[C]serde\f[R]
+module, and a Go \f[C]encoding/json\f[R] source file from the same schema,
+check schema evolution compatibility between versions, and run as a
+Language Server Protocol (LSP) server for editors.
 .PP
-Structs may reference other structs and enums defined in the same
-file or brought in via \f[C]#include\f[R].
-The trailing semicolon after the closing brace is optional.
-.SS Enum Definitions
-.IP
-.nf
-\f[C]
-enum Color { RED, GREEN, BLUE }
-\f[R]
-.fi
-.PP
-Enum values are marshaled as JSON strings (e.g. \f[C]"GREEN"\f[R]) and
-unmarshaled from either strings or integers.
-Generated C constants are prefixed with the enum name
-(e.g. \f[C]Color_RED\f[R], \f[C]Color_GREEN\f[R]).
-.SS Tagged Unions (oneof)
-Tagged unions (discriminated unions) represent a value that can be one
-of several variant types, identified by a tag field in JSON:
-.IP
-.nf
-\f[C]
-oneof Shape {
-    @tag "type"
-    Circle circle;
-    Rectangle rectangle;
-}
-\f[R]
-.fi
-.PP
-\f[C]@tag "field"\f[R] sets the JSON discriminator key (defaults to
-\f[C]"type"\f[R] if omitted).
-Each variant references a previously defined struct.
-.PP
-JSON uses a flattened representation where the tag and variant fields
-are at the same level:
-.IP
-.nf
-\f[C]
-{"type":"circle","radius":5.0}
-\f[R]
-.fi
-.PP
-Generated C code uses an enum for the tag and a union for variant
-storage.
-Oneof types can be used as scalar fields, dynamic arrays, and
-fixed\-size arrays in structs.
-.SS Field Types
-The following scalar types are supported:
-.IP \[bu] 2
-\f[C]int\f[R], \f[C]long\f[R], \f[C]float\f[R], \f[C]double\f[R],
-\f[C]bool\f[R], \f[C]sstr_t\f[R] (dynamic string)
-.IP \[bu] 2
-Precise\-width integers:
-\f[C]int8_t\f[R], \f[C]int16_t\f[R], \f[C]int32_t\f[R],
-\f[C]int64_t\f[R], \f[C]uint8_t\f[R], \f[C]uint16_t\f[R],
-\f[C]uint32_t\f[R], \f[C]uint64_t\f[R]
-.IP \[bu] 2
-Struct names (for nested structs)
-.IP \[bu] 2
-Enum names
-.IP \[bu] 2
-Oneof names (tagged unions)
-.SS Arrays
-.IP
-.nf
-\f[C]
-int scores[];       // dynamic array (heap\-allocated)
-int fixed[10];      // fixed\-size array (inline, no length field)
-\f[R]
-.fi
-.PP
-Dynamic arrays generate a companion \f[C]<name>_len\f[R] field and are
-heap\-allocated during unmarshal.
-Fixed\-size arrays are stored inline in the struct.
-.SS Maps
-.IP
-.nf
-\f[C]
-map<sstr_t, int> scores;
-map<sstr_t, Person> people;
-\f[R]
-.fi
-.PP
-Maps are represented as JSON objects.
-The key type is always \f[C]sstr_t\f[R]; the value type can be any
-scalar, enum, or struct type.
-Maps may also be arrayed: \f[C]map<sstr_t, int> m[];\f[R]
-.SS Optional and Nullable Fields
-.IP
-.nf
-\f[C]
-optional sstr_t nickname;              // omitted from JSON if unset
-nullable int score;                    // can be JSON null
-optional nullable sstr_t middle_name;  // both behaviors
-\f[R]
-.fi
-.PP
-Optional fields generate a companion \f[C]bool has_<name>\f[R] flag.
-When \f[C]has_<name>\f[R] is false, the field is omitted in marshal
-output.
-Nullable fields accept JSON \f[C]null\f[R] on unmarshal.
-.SS JSON Field Alias
-.IP
-.nf
-\f[C]
-@json "user_name"
-sstr_t username;
-\f[R]
-.fi
-.PP
-The \f[C]@json\f[R] annotation sets the JSON key used during marshal
-and unmarshal.  The C struct member name is unchanged.
-.SS Default Values
-.IP
-.nf
-\f[C]
-int count = 42;
-sstr_t label = "hello";
-float ratio = 3.14;
-bool active = true;
-Color color = GREEN;       // enum default
-int neg = \-10;             // negative numbers
-\f[R]
-.fi
-.PP
-Default values are applied in the generated \f[C]_init()\f[R] function.
-Supported for all scalar types, strings, and enums.
-Not supported for arrays, maps, or struct fields.
-Enum defaults are validated against declared enum constants.
-.SS Include Directive
-.IP
-.nf
-\f[C]
-#include "other_schema.json\-gen\-c"
-\f[R]
-.fi
-.PP
-Includes another schema file.
-Types defined in included files are available for use as field types.
-.SS Comments
-.IP
-.nf
-\f[C]
-// single\-line comment
-/* multi\-line
-   comment */
-\f[R]
-.fi
-.SH GENERATED FILES
-Running \f[B]json\-gen\-c\f[R] produces four files in the output
-directory:
-.IP \[bu] 2
-\f[C]json.gen.h\f[R] \(en header with struct/enum/oneof definitions and
-function declarations.
-.IP \[bu] 2
-\f[C]json.gen.c\f[R] \(en implementation of all generated functions.
-.IP \[bu] 2
-\f[C]sstr.h\f[R], \f[C]sstr.c\f[R] \(en string helper library required
-by generated code.
-.SH GENERATED API
-For each struct \f[C]T\f[R] the following functions are generated:
-.IP
-.nf
-\f[C]
-// Initialize struct (applies default values)
-int T_init(struct T *obj);
-
-// Free dynamic memory owned by struct
-int T_clear(struct T *obj);
-
-// Marshal struct to compact JSON
-int json_marshal_T(struct T *obj, sstr_t out);
-
-// Marshal struct to indented JSON
-int json_marshal_indent_T(struct T *obj,
-    int indent, int curindent, sstr_t out);
-
-// Marshal array of structs to JSON
-int json_marshal_array_T(struct T *obj, int len,
-    sstr_t out);
-
-// Unmarshal JSON to struct
-int json_unmarshal_T(sstr_t in, struct T *obj);
-
-// Unmarshal JSON array to heap\-allocated array
-int json_unmarshal_array_T(sstr_t in,
-    struct T **obj, int *len);
-
-// Generated top\-level field indices
-enum T_field_index {
-    T_FIELD_name = 0,
-    ...
-    T_FIELD_COUNT = N
-};
-
-// Number of uint64_t words needed for the field mask
-#define T_FIELD_MASK_WORD_COUNT ...
-
-// Selectively unmarshal chosen top\-level fields
-int json_unmarshal_selected_T(sstr_t in,
-    struct T *obj,
-    const uint64_t *field_mask,
-    int field_mask_word_count);
-
-// Selectively unmarshal with nested sub\-field masks
-int json_unmarshal_selected_T_deep(sstr_t in,
-    struct T *obj,
-    const uint64_t *field_mask,
-    int field_mask_word_count,
-    const struct json_nested_mask *nested_masks,
-    int nested_mask_count);
-\f[R]
-.fi
-.PP
-All functions return 0 on success.
-The caller must call \f[C]T_init()\f[R] before use and
-\f[C]T_clear()\f[R] after use to avoid memory leaks.
-For \f[C]json_unmarshal_array_T()\f[R], the caller must also
-\f[C]free()\f[R] the returned array pointer.
-.PP
-Selective unmarshal masks are built with the generated helper macros:
-.IP
-.nf
-\f[C]
-JSON_GEN_C_FIELD_MASK_SET(mask_words, field_index);
-JSON_GEN_C_FIELD_MASK_CLEAR(mask_words, field_index);
-JSON_GEN_C_FIELD_MASK_TEST(mask_words, field_index);
-\f[R]
-.fi
-.PP
-For \f[C]json_unmarshal_selected_T()\f[R] and \f[C]_deep()\f[R]:
-.IP \[bu] 2
-Passing \f[C]NULL\f[R] or too few mask words returns an error.
-.IP \[bu] 2
-Unselected top\-level fields remain unchanged.
-.IP \[bu] 2
-Selected fields present in the JSON input replace the old stored field
-value as a whole field.
-.IP \[bu] 2
-The \f[C]_deep\f[R] variant accepts \f[C]json_nested_mask\f[R] entries
-to select individual sub\-fields within nested struct fields.
-When no nested mask matches a field, the nested struct is parsed in full.
-.IP \[bu] 2
-Field indices use generated C member names even when \f[C]@json\f[R]
-aliases rename the JSON keys.
-.SH USAGE EXAMPLE
-Create a schema file \f[C]user.json\-gen\-c\f[R]:
-.IP
-.nf
-\f[C]
-enum Role { ADMIN, USER, GUEST }
-
-struct User {
-    int id;
-    sstr_t name;
-    Role role = USER;
-    optional sstr_t email;
-    int scores[];
-}
-\f[R]
-.fi
-.PP
-Generate the code and use it in your program:
-.IP
-.nf
-\f[C]
-json\-gen\-c \-in user.json\-gen\-c \-out .
-
-// In your C code:
-#include "json.gen.h"
-
-struct User u;
-User_init(&u);          // u.role == Role_USER
-u.id = 1;
-u.name = sstr("Alice");
-
-sstr_t out = sstr_new();
-json_marshal_User(&u, out);
-// out contains: {"id":1,"name":"Alice","role":"USER","scores":[]}
-
-User_clear(&u);
-sstr_free(out);
-\f[R]
-.fi
+Generated code supports nested structs, forward references, enums, tagged
+unions (\f[C]oneof\f[R]), dynamic and fixed\-size arrays, key\-value maps,
+optional and nullable fields, JSON field aliases (\f[C]@json\f[R]),
+deprecation annotations (\f[C]@deprecated\f[R]), default values,
+precise\-width integer types, selective field parsing (including nested
+masks), deep copy/move helpers, structured JSON error reporting, and
+custom allocator hooks (\f[C]JGENC_MALLOC\f[R], \f[C]JGENC_REALLOC\f[R],
+\f[C]JGENC_FREE\f[R]).
 .SH OPTIONS
 .TP
 .BI \-in " input_file"
-Specify the input schema definition file.  Required.
+Specify the input schema definition file (use \f[C]\-\f[R] to read from
+stdin). Required for code generation and \f[C]\-\-validate\-only\f[R].
 .TP
 .BI \-out " output_dir"
-Specify the output directory for generated files.
-Defaults to the current directory if not specified.
-.TP
-.BR \-h ", " \-\-help
-Display a help message and exit.
-.TP
-.BR \-v ", " \-\-version
-Display the version number and exit.
+Specify the output directory for generated files. Created automatically if
+it does not exist. Defaults to the current directory.
 .TP
 .BI \-\-format " format"
-Select output serialization format.
-.B json
-(default) generates JSON marshal/unmarshal code.
-.B msgpack
-generates MessagePack binary pack/unpack code.
-.B cbor
-generates CBOR (RFC 8949) binary pack/unpack code.
+Select C serialization format: \f[B]json\f[R] (default),
+\f[B]msgpack\f[R] (MessagePack binary), or \f[B]cbor\f[R] (CBOR RFC 8949
+binary).
 .TP
 .B \-\-cpp\-wrapper
-Also generate a C++17 wrapper header
-.RB ( json_gen_c.gen.hpp )
-providing RAII classes around the generated C structs with typed
-accessors and marshal/unmarshal member functions.
+Also generate a C++17 RAII wrapper header (\f[C]json_gen_c.gen.hpp\f[R])
+compatible with whichever C format is selected.
 .TP
 .B \-\-rust
-Also generate a Rust module
-.RB ( json_gen_c.gen.rs )
-with native serde\-compatible structs and enums.  Requires
-.B serde
-and
-.B serde_json
-crates in the consuming project.
+Generate a Rust \f[C]serde\f[R] module (\f[C]json_gen_c.gen.rs\f[R]).
+When specified without \f[C]\-\-format\f[R] or \f[C]\-\-cpp\-wrapper\f[R],
+C runtime files are not emitted.
 .TP
 .B \-\-go
-Also generate a Go source file
-.RB ( json_gen_c.gen.go )
-using encoding/json struct tags.  No external dependencies required.
+Generate a Go \f[C]encoding/json\f[R] source file
+(\f[C]json_gen_c.gen.go\f[R]). When specified without
+\f[C]\-\-format\f[R] or \f[C]\-\-cpp\-wrapper\f[R], C runtime files are
+not emitted so the output directory remains a clean pure\-Go package.
+.TP
+.BI \-\-go\-package " name"
+Override the Go package name emitted by \f[C]\-\-go\f[R] (defaults to
+\f[C]gen\f[R]).
+.TP
+.B \-\-validate\-only
+Parse and semantically validate the schema (including forward references,
+duplicate keys/fields, default value checks, and by\-value cycle detection)
+without writing any output files.
 .TP
 .BI \-\-check\-compat " old_schema new_schema"
-Compare two schema files and report compatibility.
-Prints safe changes (additions, deprecations) and breaking changes
-(removals, type changes) to stdout.
-Exits 0 if only safe changes, 1 if any breaking changes, 2 on error.
+Compare two schema files and report safe/informational changes (additions,
+deprecations, default updates) versus breaking changes (removals,
+type/array/map/wire\-key/optional/nullable changes, oneof tag/variant
+changes, enum/oneof reordering).
+Exits 0 if backward\-compatible, 1 if breaking changes are detected, and 2
+on usage or parse error.
 .TP
 .B \-\-lsp
-Run as a Language Server Protocol (LSP) server over stdin/stdout.
-Provides real\-time diagnostics, code completion, and hover information
-for .json\-gen\-c schema files.  Communicates via JSON\-RPC 2.0 with
-Content\-Length framing.  Intended to be launched by an LSP\-capable editor
-(e.g.\& VS Code with the bundled extension).
+Run as a Language Server Protocol (LSP) server over stdin/stdout using
+JSON\-RPC 2.0 with \f[C]Content\-Length\f[R] framing. Supports real\-time
+syntax and semantic diagnostics, hover, go\-to\-definition, document
+symbols, code completion, and multi\-document editing.
+.TP
+.BR \-h ", " \-\-help
+Display help summary and exit.
+.TP
+.BR \-v ", " \-\-version
+Display version number and exit.
+.SH SCHEMA SYNTAX
+Schema files use a C\-like syntax with \f[C]//\f[R] and \f[C]/* */\f[R]
+comments and \f[C]#include "other.json\-gen\-c"\f[R] directives.
+Forward references between structs, enums, and oneofs are supported; direct
+by\-value cycles are rejected while dynamic\-array self\-references
+(e.g. \f[C]Node children[];\f[R]) are allowed.
+.SS Field Types
+.IP \[bu] 2
+Scalars: \f[C]int\f[R], \f[C]long\f[R], \f[C]float\f[R], \f[C]double\f[R],
+\f[C]bool\f[R], \f[C]sstr_t\f[R]
+.IP \[bu] 2
+Precise\-width integers: \f[C]int8_t\f[R], \f[C]int16_t\f[R],
+\f[C]int32_t\f[R], \f[C]int64_t\f[R], \f[C]uint8_t\f[R],
+\f[C]uint16_t\f[R], \f[C]uint32_t\f[R], \f[C]uint64_t\f[R]
+.IP \[bu] 2
+Composite: struct names, enum names, oneof names, dynamic arrays
+(\f[C]T x[];\f[R]), fixed\-size arrays (\f[C]T x[N];\f[R]), and maps
+(\f[C]map<sstr_t, V> m;\f[R] or \f[C]map<sstr_t, V> m[];\f[R])
+.SS Modifiers, Annotations, and Defaults
+Modifiers (\f[C]optional\f[R], \f[C]nullable\f[R]) and annotations
+(\f[C]@json "wire_key"\f[R], \f[C]@deprecated\f[R]) may appear in any order
+before the field type. Default values (\f[C]= 42\f[R], \f[C]= "str"\f[R],
+\f[C]= true\f[R], \f[C]= ENUM_VAL\f[R]) are validated at compile time and
+applied in \f[C]<T>_init()\f[R].
+.SH GENERATED FILES
+Depending on options, \f[B]json\-gen\-c\f[R] writes:
+.IP \[bu] 2
+JSON (default): \f[C]json.gen.h\f[R], \f[C]json.gen.c\f[R],
+\f[C]sstr.h\f[R], \f[C]sstr.c\f[R]
+.IP \[bu] 2
+MessagePack: \f[C]msgpack.gen.h\f[R], \f[C]msgpack.gen.c\f[R],
+\f[C]sstr.h\f[R], \f[C]sstr.c\f[R]
+.IP \[bu] 2
+CBOR: \f[C]cbor.gen.h\f[R], \f[C]cbor.gen.c\f[R],
+\f[C]sstr.h\f[R], \f[C]sstr.c\f[R]
+.IP \[bu] 2
+Optional bindings: \f[C]json_gen_c.gen.hpp\f[R] (\f[C]\-\-cpp\-wrapper\f[R]),
+\f[C]json_gen_c.gen.rs\f[R] (\f[C]\-\-rust\f[R]),
+\f[C]json_gen_c.gen.go\f[R] (\f[C]\-\-go\f[R])
+.SH GENERATED C API
+For each struct or oneof \f[C]T\f[R], all formats provide:
+.IP
+.nf
+\f[C]
+int T_init(struct T *obj);
+int T_clear(struct T *obj);
+int T_copy(struct T *dest, const struct T *src);
+int T_move(struct T *dest, struct T *src);
+\f[R]
+.fi
+.PP
+JSON format additionally generates:
+.IP
+.nf
+\f[C]
+int json_marshal_T(struct T *obj, sstr_t out);
+int json_marshal_indent_T(struct T *obj, int indent, int curindent, sstr_t out);
+int json_marshal_array_T(struct T *obj, int len, sstr_t out);
+int json_unmarshal_T(sstr_t in, struct T *obj);
+int json_unmarshal_T_ex(sstr_t in, struct T *obj, struct json_error *err);
+int json_unmarshal_array_T(sstr_t in, struct T **obj, int *len);
+int json_unmarshal_selected_T(sstr_t in, struct T *obj,
+    const uint64_t *field_mask, int field_mask_word_count);
+int json_unmarshal_selected_T_deep(sstr_t in, struct T *obj,
+    const uint64_t *field_mask, int field_mask_word_count,
+    const struct json_nested_mask *nested_masks, int nested_mask_count);
+\f[R]
+.fi
+.PP
+MessagePack and CBOR formats generate \f[C]msgpack_pack_T\f[R] /
+\f[C]msgpack_unpack_T\f[R] and \f[C]cbor_pack_T\f[R] /
+\f[C]cbor_unpack_T\f[R] respectively.
 .SH EXIT STATUS
 .TP
 .B 0
-Success.
+Success (or compatible schemas under \f[C]\-\-check\-compat\f[R]).
 .TP
-.B non\-zero
-An error occurred (invalid arguments, parse error, validation error,
-or file I/O error).
-Diagnostic messages are printed to stderr in a clang\-style format
-showing filename, line, column, and a source snippet.
+.B 1
+Breaking changes detected under \f[C]\-\-check\-compat\f[R], or general
+parse/validation/generation failure.
+.TP
+.B 2
+Invalid arguments or schema read/parse error under
+\f[C]\-\-check\-compat\f[R].
 .SH COPYRIGHT
 Copyright \(co 2022\-2026 Liao Tonglang.
 License GPLv3+: GNU GPL version 3 or later
 <https://gnu.org/licenses/gpl.html>.
-This is free software: you are free to change and redistribute it.
-There is NO WARRANTY, to the extent permitted by law.
+Code generated by \f[B]json\-gen\-c\f[R] belongs solely to the author of
+the input schema and is not subject to the GPL.
 .SH AUTHOR
 Liao Tonglang (liaotonglang@gmail.com)

@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented.
+Implemented across all C formats (JSON, MessagePack, and CBOR) and integrated
+into the C++17 RAII wrapper as of v1.2.0.
 
 ## Summary
 

@@ -31,22 +31,22 @@ These changes are **backward- and forward-compatible** — they will not break e
 | **Add a new enum value** | Old code that encounters the unknown string will fail unmarshal (see caveats). |
 | **Add a new oneof variant** | Old code ignores the unknown tag value. |
 | **Mark a field `@deprecated`** | No wire-format change. Downstream C code gets compiler deprecation warnings. |
-| **Add a default value to a field** | Only affects `_init()`; no wire-format change. |
+| **Add or change a default value** | Reported as informational (`info:`); only affects `_init()`, no wire-format change. |
 | **Rename a field's JSON key with `@json`** | If the old JSON key remains via alias, this is safe. |
 
 ## Breaking Changes
 
-These changes **will break** existing consumers and should be avoided or carefully managed:
+These changes **will break** existing consumers and are flagged by `json-gen-c --check-compat old.json-gen-c new.json-gen-c`:
 
 | Change | Why It Breaks |
 |--------|---------------|
-| **Remove a field** | Old JSON containing the removed key is silently ignored (safe for unmarshal), but code that accesses the field will fail to compile. |
-| **Change a field's type** | Unmarshal will produce incorrect values or fail. |
-| **Rename a field without `@json` alias** | Old JSON with the previous key is ignored; the renamed field gets its default. |
-| **Remove an enum value** | Code referencing the removed constant fails to compile. Old JSON with the removed string fails unmarshal. |
-| **Remove a oneof variant** | Code referencing the removed variant fails to compile. |
-| **Change a field from non-array to array (or vice versa)** | Wire format mismatch. |
-| **Change array from fixed to dynamic (or vice versa)** | Generated struct layout changes. |
+| **Remove a struct, enum, oneof, or field** | Downstream code referencing the removed type or member fails to compile, and wire data loses fields on round-trip. |
+| **Change a field's type** (including struct/enum/oneof target or `map<sstr_t, V>` value type) | Wire format and C struct layout mismatch. |
+| **Change a field's `@json` wire key or rename a field without preserving `@json`** | Old JSON with the previous key is silently skipped; the field falls back to its default. |
+| **Change `optional` or `nullable` modifier** | Changes generated `has_*` struct layout and wire presence / `null` semantics. |
+| **Change array shape** (scalar ↔ array, fixed ↔ dynamic, or fixed array length `[N]`) | Wire format and generated C struct layout change. |
+| **Remove or reorder an enum value** | Reordering changes integer enum discriminants; removing breaks compilation and unmarshaling of old string values. |
+| **Remove/reorder a `oneof` variant, change its struct type, or change `@tag`** | Breaks tag discriminant matching, C enum values, or variant payloads. |
 
 ## Migration Patterns
 
@@ -160,9 +160,16 @@ The `JGENC_DEPRECATED` macro is defined in the generated header and can be overr
 
 5. **Document field lifecycle** in comments next to `@deprecated` annotations to help future maintainers understand when and why a field was deprecated.
 
-6. **Use `--check-compat`** to automatically detect breaking changes between schema versions before deploying.
+6. **Use `--check-compat` in CI** to automatically detect breaking changes between schema versions before deploying:
+
+```bash
+json-gen-c --check-compat schema_v1.json-gen-c schema_v2.json-gen-c
+# Exit 0: backward-compatible (safe changes only)
+# Exit 1: breaking changes found
+# Exit 2: schema parse or I/O error
+```
 
 ## See Also
 
 - [README.md](../README.md) — project overview and API reference
-- [IMPROVEMENTS.md](../docs/IMPROVEMENTS.md) — project roadmap
+- [CHANGELOG.md](../CHANGELOG.md) — release history and feature additions
