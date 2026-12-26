@@ -1,7 +1,7 @@
 Source: json-gen-c
 Section: devel
 Priority: optional
-Maintainer: json-gen-c maintainers <https://github.com/zltl/json-gen-c>
+Maintainer: json-gen-c maintainers <maintainers@json-gen-c.invalid>
 Build-Depends: debhelper-compat (= 13), gcc, make, xxd
 Standards-Version: 4.6.2
 Homepage: https://github.com/zltl/json-gen-c
@@ -12,11 +12,13 @@ Rules-Requires-Root: no
 Package: json-gen-c
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Description: Schema-first JSON code generator for C
- json-gen-c is a fast, tiny code generator that turns C struct definitions
- into fully-featured JSON serializers and deserializers. It uses a schema-first
- workflow with zero runtime reflection.
+Description: Schema-first JSON, MessagePack, and CBOR code generator for C
+ json-gen-c is a fast, zero-dependency code generator that compiles C-like
+ schema definitions into high-performance JSON, MessagePack, and CBOR
+ serializers and deserializers for C, plus idiomatic C++17, Rust, and Go
+ bindings.
  .
  Features include: structs, enums, tagged unions (oneof), fixed/dynamic arrays,
  maps, optional/nullable fields, precise-width integers, JSON field aliases,
- default values, and custom allocator support.
+ default values, selective parsing, schema evolution compatibility checking,
+ custom allocator hooks, and a built-in Language Server Protocol (LSP) server.

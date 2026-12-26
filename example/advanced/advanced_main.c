@@ -292,7 +292,7 @@ static void example_full_project(void) {
     proj.metadata[0].value = sstr("C");
     Tag_init(&proj.metadata[1]);
     proj.metadata[1].key = sstr("license");
-    proj.metadata[1].value = sstr("MIT");
+    proj.metadata[1].value = sstr("GPL-3.0");
     Tag_init(&proj.metadata[2]);
     proj.metadata[2].key = sstr("ci");
     proj.metadata[2].value = sstr("github-actions");

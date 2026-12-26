@@ -1,5 +1,5 @@
-#include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "json.gen.h"
 #include "sstr.h"
@@ -21,6 +21,7 @@ void example_scalar(void) {
     printf("marshal a to json> %s\n", sstr_cstr(json_out));
 
     struct D b;
+    D_init(&b);
     json_unmarshal_D(json_out, &b);
     printf(
         "unmarshal b from json> double_val=%f float_val=%f int_val1=%d "
@@ -39,7 +40,7 @@ void example_scalar(void) {
 }
 
 void example_struct_array(void) {
-    printf("example_scalar_array\n");
+    printf("example_struct_array\n");
     struct D a[3];
     int i;
     for (i = 0; i < 3; i++) {
@@ -74,7 +75,7 @@ void example_struct_array(void) {
     }
 }
 
-void example_struct_C() {
+void example_struct_C(void) {
     printf("example_struct_C\n");
     struct C c;
     C_init(&c);
@@ -131,7 +132,7 @@ void example_struct_C() {
     C_clear(&c);
 }
 
-int main() {
+int main(void) {
     example_scalar();
     printf("\n");
     example_struct_array();

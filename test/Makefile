@@ -1,11 +1,12 @@
-
 # Test Makefile for json-gen-c
 include ../build.mk
 
-.PHONY: all clean run
+.PHONY: all clean run run-bugfix run-lsp run-rust run-go run-standalone run-unit run-enhanced run-empty-array run-comprehensive run-nested run-performance run-diagnostic run-copy-move
 
 # Test build directory
 TEST_BUILD := $(BUILD_DIR)/test
+GEN_MP_DIR := $(TEST_BUILD)/gen_mp
+GEN_CB_DIR := $(TEST_BUILD)/gen_cb
 
 # Test source files
 TEST_SOURCES := simple_test.cc struct_test.cc enhanced_test.cc empty_array_bugfix_test.cc comprehensive_test.cc nested_struct_test.cc performance_test.cc hash_map_test.cc enum_test.cc fixed_array_test.cc map_test.cc optional_test.cc precise_int_test.cc diagnostic_test.cc alias_test.cc default_value_test.cc allocator_test.cc oneof_test.cc copy_move_test.cc edge_case_test.cc selective_parse_test.cc compat_check_test.cc cpp_wrapper_test.cc
@@ -15,13 +16,11 @@ TEST_OBJECTS := $(patsubst %.cc,$(TEST_BUILD)/%.o,$(TEST_SOURCES))
 GENERATED_SOURCES := json.gen.c sstr.c
 GENERATED_OBJECTS := $(patsubst %.c,$(TEST_BUILD)/%.o,$(GENERATED_SOURCES))
 
-# MessagePack generated files
-MSGPACK_GENERATED_SOURCES := msgpack.gen.c
-MSGPACK_GENERATED_OBJECTS := $(patsubst %.c,$(TEST_BUILD)/%.o,$(MSGPACK_GENERATED_SOURCES))
-
-# CBOR generated files
-CBOR_GENERATED_SOURCES := cbor.gen.c
-CBOR_GENERATED_OBJECTS := $(patsubst %.c,$(TEST_BUILD)/%.o,$(CBOR_GENERATED_SOURCES))
+# MessagePack & CBOR generated files (isolated directories avoid -j races on sstr.{c,h})
+MSGPACK_GEN_C := $(GEN_MP_DIR)/msgpack.gen.c
+MSGPACK_GEN_O := $(TEST_BUILD)/msgpack.gen.o
+CBOR_GEN_C := $(GEN_CB_DIR)/cbor.gen.c
+CBOR_GEN_O := $(TEST_BUILD)/cbor.gen.o
 
 # Test executables
 UNIT_TEST := $(TEST_BUILD)/unit_test
@@ -49,7 +48,6 @@ MSGPACK_TEST := $(TEST_BUILD)/msgpack_test
 CBOR_TEST := $(TEST_BUILD)/cbor_test
 CPP_WRAPPER_TEST := $(TEST_BUILD)/cpp_wrapper_test
 
-# All test targets
 ALL_TESTS := $(UNIT_TEST) $(ENHANCED_TEST) $(EMPTY_ARRAY_TEST) $(COMPREHENSIVE_TEST) $(NESTED_STRUCT_TEST) $(PERFORMANCE_TEST) $(HASH_MAP_TEST) $(ENUM_TEST) $(FIXED_ARRAY_TEST) $(MAP_TEST) $(OPTIONAL_TEST) $(PRECISE_INT_TEST) $(DIAGNOSTIC_TEST) $(ALIAS_TEST) $(DEFAULT_VALUE_TEST) $(ALLOCATOR_TEST) $(ONEOF_TEST) $(COPY_MOVE_TEST) $(EDGE_CASE_TEST) $(SELECTIVE_PARSE_TEST) $(COMPAT_CHECK_TEST) $(MSGPACK_TEST) $(CBOR_TEST) $(CPP_WRAPPER_TEST)
 
 #==============================================================================
@@ -58,166 +56,159 @@ ALL_TESTS := $(UNIT_TEST) $(ENHANCED_TEST) $(EMPTY_ARRAY_TEST) $(COMPREHENSIVE_T
 
 all: $(ALL_TESTS)
 
-# Generate test structures first
-json.gen.c sstr.c: test.json-gen-c $(JSON_GEN_C)
-	@echo "Generating test structures..."
-	$(JSON_GEN_C) -in test.json-gen-c -out .
-
-# Generate C++ wrapper header
-json_gen_c.gen.hpp: test.json-gen-c $(JSON_GEN_C) json.gen.c
-	@echo "Generating C++ wrapper header..."
+# Generate JSON test structures + C++ wrapper in one atomic command
+json.gen.c json.gen.h sstr.c sstr.h json_gen_c.gen.hpp: test.json-gen-c $(JSON_GEN_C)
+	@echo "Generating test structures and C++ wrapper..."
 	$(JSON_GEN_C) --cpp-wrapper -in test.json-gen-c -out .
 
-# Generate msgpack test structures
-msgpack.gen.c: msgpack_test_schema.json-gen-c $(JSON_GEN_C)
+# Generate MessagePack test structures in isolated directory
+$(MSGPACK_GEN_C): msgpack_test_schema.json-gen-c $(JSON_GEN_C)
 	@echo "Generating msgpack test structures..."
-	$(JSON_GEN_C) --format msgpack -in msgpack_test_schema.json-gen-c -out .
+	@mkdir -p $(GEN_MP_DIR)
+	$(JSON_GEN_C) --format msgpack -in msgpack_test_schema.json-gen-c -out $(GEN_MP_DIR)
 
-# Generate cbor test structures
-cbor.gen.c: cbor_test_schema.json-gen-c $(JSON_GEN_C)
+# Generate CBOR test structures in isolated directory
+$(CBOR_GEN_C): cbor_test_schema.json-gen-c $(JSON_GEN_C)
 	@echo "Generating cbor test structures..."
-	$(JSON_GEN_C) --format cbor -in cbor_test_schema.json-gen-c -out .
+	@mkdir -p $(GEN_CB_DIR)
+	$(JSON_GEN_C) --format cbor -in cbor_test_schema.json-gen-c -out $(GEN_CB_DIR)
 
 # Compile generated C files
-$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(TEST_BUILD)/%.o,$(src)),-I. -I$(ROOT_DIR)/src -I$(ROOT_DIR)/src/utils)))
-$(foreach src,$(MSGPACK_GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(TEST_BUILD)/%.o,$(src)),-I. -I$(ROOT_DIR)/src -I$(ROOT_DIR)/src/utils)))
-$(foreach src,$(CBOR_GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(TEST_BUILD)/%.o,$(src)),-I. -I$(ROOT_DIR)/src -I$(ROOT_DIR)/src/utils)))
+$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(TEST_BUILD)/%.o,$(src)),-I.)))
+$(eval $(call compile-c,$(MSGPACK_GEN_C),$(MSGPACK_GEN_O),-I$(GEN_MP_DIR)))
+$(eval $(call compile-c,$(CBOR_GEN_C),$(CBOR_GEN_O),-I$(GEN_CB_DIR)))
 
-# Compile test C++ files (JSON tests)
+# Compile test C++ files
 $(foreach src,$(TEST_SOURCES),$(eval $(call compile-cxx,$(src),$(patsubst %.cc,$(TEST_BUILD)/%.o,$(src)),-I.)))
+$(eval $(call compile-cxx,msgpack_test.cc,$(TEST_BUILD)/msgpack_test.o,-I$(GEN_MP_DIR)))
+$(eval $(call compile-cxx,cbor_test.cc,$(TEST_BUILD)/cbor_test.o,-I$(GEN_CB_DIR)))
 
-# Compile msgpack test C++ file (depends on msgpack.gen.h)
-$(eval $(call compile-cxx,msgpack_test.cc,$(TEST_BUILD)/msgpack_test.o,-I.))
-
-# Compile cbor test C++ file (depends on cbor.gen.h)
-$(eval $(call compile-cxx,cbor_test.cc,$(TEST_BUILD)/cbor_test.o,-I.))
-
-# Make test objects depend on generated files
-$(TEST_OBJECTS): json.gen.c
+# Dependencies on generated headers
+$(TEST_OBJECTS): json.gen.h
 $(TEST_BUILD)/cpp_wrapper_test.o: json_gen_c.gen.hpp
-$(TEST_BUILD)/msgpack_test.o: msgpack.gen.c
-$(TEST_BUILD)/cbor_test.o: cbor.gen.c
+$(TEST_BUILD)/msgpack_test.o: $(MSGPACK_GEN_C)
+$(TEST_BUILD)/cbor_test.o: $(CBOR_GEN_C)
 
 # Link test executables
 $(UNIT_TEST): $(TEST_BUILD)/simple_test.o $(TEST_BUILD)/struct_test.o $(GENERATED_OBJECTS)
 	@echo "Linking unit tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
-$(ENHANCED_TEST): $(TEST_BUILD)/enhanced_test.o
-	@echo "Linking enhanced tests: $@" 
+$(ENHANCED_TEST): $(TEST_BUILD)/enhanced_test.o $(UTILS_LIB)
+	@echo "Linking enhanced tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread -L$(BUILD_DIR)/lib -lutils
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< -o $@ -lgtest -lgtest_main -lpthread $(UTILS_LIB)
 
 $(EMPTY_ARRAY_TEST): $(TEST_BUILD)/empty_array_bugfix_test.o $(GENERATED_OBJECTS)
 	@echo "Linking empty array tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(COMPREHENSIVE_TEST): $(TEST_BUILD)/comprehensive_test.o $(GENERATED_OBJECTS)
 	@echo "Linking comprehensive tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(NESTED_STRUCT_TEST): $(TEST_BUILD)/nested_struct_test.o $(GENERATED_OBJECTS)
 	@echo "Linking nested struct tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(PERFORMANCE_TEST): $(TEST_BUILD)/performance_test.o $(GENERATED_OBJECTS)
 	@echo "Linking performance tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
-$(HASH_MAP_TEST): $(TEST_BUILD)/hash_map_test.o $(GENERATED_OBJECTS)
+$(HASH_MAP_TEST): $(TEST_BUILD)/hash_map_test.o $(GENERATED_OBJECTS) $(UTILS_LIB)
 	@echo "Linking hash map tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread -L$(BUILD_DIR)/lib -lutils
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(TEST_BUILD)/hash_map_test.o $(GENERATED_OBJECTS) $(UTILS_LIB) -o $@ -lgtest -lgtest_main -lpthread
 
 $(ENUM_TEST): $(TEST_BUILD)/enum_test.o $(GENERATED_OBJECTS)
 	@echo "Linking enum tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(FIXED_ARRAY_TEST): $(TEST_BUILD)/fixed_array_test.o $(GENERATED_OBJECTS)
 	@echo "Linking fixed array tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(MAP_TEST): $(TEST_BUILD)/map_test.o $(GENERATED_OBJECTS)
 	@echo "Linking map tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(OPTIONAL_TEST): $(TEST_BUILD)/optional_test.o $(GENERATED_OBJECTS)
 	@echo "Linking optional tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(PRECISE_INT_TEST): $(TEST_BUILD)/precise_int_test.o $(GENERATED_OBJECTS)
 	@echo "Linking precise int tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
-$(DIAGNOSTIC_TEST): $(TEST_BUILD)/diagnostic_test.o
+$(DIAGNOSTIC_TEST): $(TEST_BUILD)/diagnostic_test.o $(STRUCT_LIB) $(UTILS_LIB)
 	@echo "Linking diagnostic tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread -L$(BUILD_DIR)/lib -lstruct -lutils
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< $(STRUCT_LIB) $(UTILS_LIB) -o $@ -lgtest -lgtest_main -lpthread
 
 $(ALIAS_TEST): $(TEST_BUILD)/alias_test.o $(GENERATED_OBJECTS)
 	@echo "Linking alias tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(DEFAULT_VALUE_TEST): $(TEST_BUILD)/default_value_test.o $(GENERATED_OBJECTS)
 	@echo "Linking default value tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(ALLOCATOR_TEST): $(TEST_BUILD)/allocator_test.o $(GENERATED_OBJECTS)
 	@echo "Linking allocator tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(ONEOF_TEST): $(TEST_BUILD)/oneof_test.o $(GENERATED_OBJECTS)
 	@echo "Linking oneof tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(COPY_MOVE_TEST): $(TEST_BUILD)/copy_move_test.o $(GENERATED_OBJECTS)
 	@echo "Linking copy/move tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(EDGE_CASE_TEST): $(TEST_BUILD)/edge_case_test.o $(GENERATED_OBJECTS)
 	@echo "Linking edge case tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(SELECTIVE_PARSE_TEST): $(TEST_BUILD)/selective_parse_test.o $(GENERATED_OBJECTS)
 	@echo "Linking selective parse tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
-$(COMPAT_CHECK_TEST): $(TEST_BUILD)/compat_check_test.o
+$(COMPAT_CHECK_TEST): $(TEST_BUILD)/compat_check_test.o $(STRUCT_LIB) $(UTILS_LIB)
 	@echo "Linking compat check tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread -L$(BUILD_DIR)/lib -lstruct -lutils
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< $(STRUCT_LIB) $(UTILS_LIB) -o $@ -lgtest -lgtest_main -lpthread
 
-$(MSGPACK_TEST): $(TEST_BUILD)/msgpack_test.o $(MSGPACK_GENERATED_OBJECTS) $(TEST_BUILD)/sstr.o
+$(MSGPACK_TEST): $(TEST_BUILD)/msgpack_test.o $(MSGPACK_GEN_O) $(TEST_BUILD)/sstr.o
 	@echo "Linking msgpack tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
-$(CBOR_TEST): $(TEST_BUILD)/cbor_test.o $(CBOR_GENERATED_OBJECTS) $(TEST_BUILD)/sstr.o
+$(CBOR_TEST): $(TEST_BUILD)/cbor_test.o $(CBOR_GEN_O) $(TEST_BUILD)/sstr.o
 	@echo "Linking cbor tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 $(CPP_WRAPPER_TEST): $(TEST_BUILD)/cpp_wrapper_test.o $(GENERATED_OBJECTS)
 	@echo "Linking C++ wrapper tests: $@"
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ -lgtest -lgtest_main -lpthread
 
 #==============================================================================
 # Test execution
@@ -273,28 +264,29 @@ run: $(ALL_TESTS)
 	$(CBOR_TEST)
 	@echo "=== C++ Wrapper Tests ==="
 	$(CPP_WRAPPER_TEST)
-	@echo "=== Bugfix Tests ==="
+	@echo "=== Bugfix & Negative Schema Tests ==="
 	$(MAKE) run-bugfix
+	@echo "=== Standalone Generated-Code Compile Tests ==="
+	$(MAKE) run-standalone
+	@echo "=== LSP Integration Tests ==="
+	$(MAKE) run-lsp
 	@echo "All tests completed successfully!"
 
-# Individual test runs
 run-bugfix: $(JSON_GEN_C)
 	@echo "Running bugfix test (off-by-one)..."
-	@mkdir -p $(TEST_BUILD)/bugfix_out
 	$(JSON_GEN_C) -in bugfix_off_by_one.json-gen-c -out $(TEST_BUILD)/bugfix_out
 	@rm -rf $(TEST_BUILD)/bugfix_out
 	@echo "Running bugfix test (include before struct)..."
-	@mkdir -p $(TEST_BUILD)/bugfix_include_out
 	$(JSON_GEN_C) -in bugfix_include_before_struct.json-gen-c -out $(TEST_BUILD)/bugfix_include_out
 	@rm -rf $(TEST_BUILD)/bugfix_include_out
 	@echo "Running bugfix test (empty enum)..."
-	@mkdir -p $(TEST_BUILD)/bugfix_empty_enum_out
 	$(JSON_GEN_C) -in bugfix_empty_enum.json-gen-c -out $(TEST_BUILD)/bugfix_empty_enum_out
 	@rm -rf $(TEST_BUILD)/bugfix_empty_enum_out
 	@echo "Running bugfix test (include enum cross-file)..."
-	@mkdir -p $(TEST_BUILD)/bugfix_include_enum_out
 	$(JSON_GEN_C) -in bugfix_include_enum.json-gen-c -out $(TEST_BUILD)/bugfix_include_enum_out
 	@rm -rf $(TEST_BUILD)/bugfix_include_enum_out
+	@echo "Running validate-only test..."
+	$(JSON_GEN_C) --validate-only -in test.json-gen-c
 	@echo "Running negative tests (malformed schemas should fail)..."
 	@mkdir -p $(TEST_BUILD)/malformed_out
 	@! $(JSON_GEN_C) -in malformed_enum_no_brace.json-gen-c -out $(TEST_BUILD)/malformed_out 2>/dev/null \
@@ -335,36 +327,56 @@ run-bugfix: $(JSON_GEN_C)
 		|| (echo "FAIL: malformed_default_bad_enum should have failed" && false)
 	@rm -rf $(TEST_BUILD)/malformed_out
 
+run-standalone: $(JSON_GEN_C)
+	@rm -rf $(TEST_BUILD)/standalone
+	$(JSON_GEN_C) --cpp-wrapper -in test.json-gen-c -out $(TEST_BUILD)/standalone/json
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/json/json.gen.c -o $(TEST_BUILD)/standalone/json/json.gen.o
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/json/sstr.c -o $(TEST_BUILD)/standalone/json/sstr.o
+	$(JSON_GEN_C) --format msgpack --cpp-wrapper -in test.json-gen-c -out $(TEST_BUILD)/standalone/mp
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/mp/msgpack.gen.c -o $(TEST_BUILD)/standalone/mp/msgpack.gen.o
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/mp/sstr.c -o $(TEST_BUILD)/standalone/mp/sstr.o
+	$(JSON_GEN_C) --format cbor --cpp-wrapper -in test.json-gen-c -out $(TEST_BUILD)/standalone/cb
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/cb/cbor.gen.c -o $(TEST_BUILD)/standalone/cb/cbor.gen.o
+	$(CC) -std=c11 -Wall -Wextra -Werror -c $(TEST_BUILD)/standalone/cb/sstr.c -o $(TEST_BUILD)/standalone/cb/sstr.o
+	@rm -rf $(TEST_BUILD)/standalone
+
+run-lsp: $(JSON_GEN_C)
+	JSON_GEN_C_LSP_TEST_SERVER=$(JSON_GEN_C) python3 lsp_test.py
+
+run-rust: $(JSON_GEN_C)
+	@mkdir -p $(TEST_BUILD)/rust_gen
+	$(JSON_GEN_C) --rust -in test.json-gen-c -out $(TEST_BUILD)/rust_gen
+	cp $(TEST_BUILD)/rust_gen/json_gen_c.gen.rs rust_test/src/gen.rs
+	cd rust_test && RUSTFLAGS="-D warnings" cargo test
+	@rm -rf $(TEST_BUILD)/rust_gen
+
+run-go: $(JSON_GEN_C)
+	@rm -rf go_test/gen
+	$(JSON_GEN_C) --go --go-package gen -in test.json-gen-c -out go_test/gen
+	cd go_test && go test -v ./...
+
 run-unit: $(UNIT_TEST)
-	@echo "Running unit tests..."
 	$(UNIT_TEST)
 
 run-enhanced: $(ENHANCED_TEST)
-	@echo "Running enhanced tests..."
 	$(ENHANCED_TEST)
-	
+
 run-empty-array: $(EMPTY_ARRAY_TEST)
-	@echo "Running empty array tests..."
 	$(EMPTY_ARRAY_TEST)
 
 run-comprehensive: $(COMPREHENSIVE_TEST)
-	@echo "Running comprehensive tests..."
 	$(COMPREHENSIVE_TEST)
 
 run-nested: $(NESTED_STRUCT_TEST)
-	@echo "Running nested struct tests..."
 	$(NESTED_STRUCT_TEST)
 
 run-performance: $(PERFORMANCE_TEST)
-	@echo "Running performance tests..."
 	$(PERFORMANCE_TEST)
 
 run-diagnostic: $(DIAGNOSTIC_TEST)
-	@echo "Running diagnostic tests..."
 	$(DIAGNOSTIC_TEST)
 
 run-copy-move: $(COPY_MOVE_TEST)
-	@echo "Running copy/move tests..."
 	$(COPY_MOVE_TEST)
 
 #==============================================================================
@@ -373,7 +385,5 @@ run-copy-move: $(COPY_MOVE_TEST)
 
 clean:
 	@echo "Cleaning test artifacts..."
-	rm -rf $(GENERATED_SOURCES) *.h
-	rm -rf $(TEST_BUILD)
-
-.PHONY: run run-unit run-enhanced run-empty-array run-comprehensive run-nested run-performance run-diagnostic run-copy-move
+	rm -rf $(GENERATED_SOURCES) msgpack.gen.c cbor.gen.c json_gen_c.gen.hpp *.h
+	rm -rf $(TEST_BUILD) go_test/gen

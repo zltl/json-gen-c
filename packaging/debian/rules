@@ -15,3 +15,5 @@ override_dh_auto_clean:
 	$(MAKE) clean
 
 override_dh_auto_test:
+	./build/bin/json-gen-c --version
+	./build/bin/json-gen-c --validate-only -in test/test.json-gen-c

@@ -1,35 +1,27 @@
 # Build Configuration for json-gen-c
 # This file contains common build settings and functions
 
-# Project structure
-ROOT_DIR := $(shell dirname $(realpath $(firstword $(MAKEFILE_LIST))))
-ifneq ($(findstring /test,$(ROOT_DIR)),)
-    ROOT_DIR := $(shell dirname $(ROOT_DIR))
-endif
-ifneq ($(findstring /example,$(ROOT_DIR)),)
-    ROOT_DIR := $(shell dirname $(ROOT_DIR))
-endif  
-ifneq ($(findstring /benchmark,$(ROOT_DIR)),)
-    ROOT_DIR := $(shell dirname $(ROOT_DIR))
-endif
+# Project structure — derive ROOT_DIR directly from build.mk's own path
+ROOT_DIR := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
 BUILD_DIR ?= $(ROOT_DIR)/build
 TARGET_DIR ?= $(BUILD_DIR)
 
 # Create build directories
-$(shell mkdir -p $(BUILD_DIR))
-$(shell mkdir -p $(BUILD_DIR)/lib)
-$(shell mkdir -p $(BUILD_DIR)/bin)
-$(shell mkdir -p $(BUILD_DIR)/obj)
-$(shell mkdir -p $(BUILD_DIR)/test)
+$(shell mkdir -p $(BUILD_DIR)/lib $(BUILD_DIR)/bin $(BUILD_DIR)/obj $(BUILD_DIR)/test)
 
 # Compiler settings
 CC ?= gcc
 CXX ?= g++
 AR ?= ar
 
-# Debug and sanitizer flags
+# Debug, release, and sanitizer flags
 DEBUG_FLAGS :=
+OPT_FLAGS := -ggdb
 SANITIZER_FLAGS :=
+
+ifneq ($(RELEASE),)
+	OPT_FLAGS := -O2 -DNDEBUG
+endif
 
 ifneq ($(JSON_DEBUG),)
 	DEBUG_FLAGS := -DJSON_DEBUG
@@ -40,10 +32,11 @@ ifneq ($(JSON_SANITIZE),)
 endif
 
 # Version
-JSON_GEN_C_VERSION := 0.9.0
+JSON_GEN_C_VERSION := 1.2.0
 
 # Common compilation flags
-COMMON_FLAGS := -Wall -Wextra -Werror -ggdb -Wno-unused-result \
+COMMON_FLAGS := -Wall -Wextra -Werror $(OPT_FLAGS) -Wno-unused-result \
+	-MMD -MP \
 	-I$(ROOT_DIR)/src \
 	-DJSON_GEN_C_VERSION=\"$(JSON_GEN_C_VERSION)\" \
 	$(SANITIZER_FLAGS) $(DEBUG_FLAGS)
@@ -72,7 +65,7 @@ $(2): $(1)
 	$(CC) $(CFLAGS) $(3) -c $$< -o $$@
 endef
 
-# Function to compile C++ source files  
+# Function to compile C++ source files
 # Usage: $(call compile-cxx,source,object,extra_flags)
 define compile-cxx
 $(2): $(1)
@@ -96,7 +89,7 @@ define link-exe
 $(1): $(2) $(3)
 	@echo "Linking executable: $$@"
 	@mkdir -p $$(dir $(1))
-	$(CC) $(CFLAGS) $(2) $(3) $(4) -o $$@
+	$(CC) $(CFLAGS) $(LDFLAGS) $(2) $(3) $(4) -o $$@
 endef
 
 # Function to link C++ executable
@@ -105,7 +98,7 @@ define link-cxx-exe
 $(1): $(2) $(3)
 	@echo "Linking C++ executable: $$@"
 	@mkdir -p $$(dir $(1))
-	$(CXX) $(CXXFLAGS) $(2) $(3) $(4) -o $$@
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(2) $(3) $(4) -o $$@
 endef
 
 # Export all variables

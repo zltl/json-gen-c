@@ -24,8 +24,10 @@ FUZZ_CFLAGS := -std=c11 -g -O1 \
 
 FUZZ_SECONDS ?= 10
 
-STRUCT_LIB := $(BUILD_DIR)/lib/libstruct.a
-UTILS_LIB  := $(BUILD_DIR)/lib/libutils.a
+SCHEMA_SRCS := \
+	$(ROOT_DIR)/src/struct/struct_parse.c \
+	$(ROOT_DIR)/src/compat/compat_check.c \
+	$(wildcard $(ROOT_DIR)/src/utils/*.c)
 
 # Generated sources for JSON harness
 GEN_C := $(FUZZ_BUILD)/json.gen.c
@@ -38,19 +40,17 @@ SSTR_H := $(FUZZ_BUILD)/sstr.h
 all: $(FUZZ_BUILD)/fuzz_schema_parser $(FUZZ_BUILD)/fuzz_json_unmarshal
 
 # --- Code generation for JSON harness ---
-generate: $(GEN_C)
+generate: $(GEN_C) $(SSTR_C)
 
-$(GEN_C): fuzz.json-gen-c $(JSON_GEN_C) | $(FUZZ_BUILD)
+$(GEN_C) $(SSTR_C): fuzz.json-gen-c $(JSON_GEN_C) | $(FUZZ_BUILD)
 	$(JSON_GEN_C) -in $< -out $(FUZZ_BUILD)
 
 $(FUZZ_BUILD):
 	@mkdir -p $@
 
-# --- Schema parser fuzzer ---
-$(FUZZ_BUILD)/fuzz_schema_parser: fuzz_schema_parser.c $(STRUCT_LIB) $(UTILS_LIB) | $(FUZZ_BUILD)
-	$(FUZZ_CC) $(FUZZ_CFLAGS) $< \
-		$(STRUCT_LIB) $(UTILS_LIB) \
-		-o $@
+# --- Schema parser fuzzer (compile parser + utils directly with fuzzer instrumentation) ---
+$(FUZZ_BUILD)/fuzz_schema_parser: fuzz_schema_parser.c $(SCHEMA_SRCS) | $(FUZZ_BUILD)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $< $(SCHEMA_SRCS) -o $@
 
 # --- JSON unmarshal fuzzer ---
 $(FUZZ_BUILD)/fuzz_json_unmarshal: fuzz_json_unmarshal.c $(GEN_C) $(SSTR_C) | $(FUZZ_BUILD)
@@ -70,16 +70,18 @@ fuzz-json: $(FUZZ_BUILD)/fuzz_json_unmarshal
 fuzz-smoke: $(FUZZ_BUILD)/fuzz_schema_parser $(FUZZ_BUILD)/fuzz_json_unmarshal
 	@echo "=== Smoke test: schema parser ($(FUZZ_SECONDS)s) ==="
 	@ASAN_OPTIONS=detect_leaks=0 \
-	UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=0 \
+	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	$(FUZZ_BUILD)/fuzz_schema_parser corpus/schema/ \
 		-max_total_time=$(FUZZ_SECONDS) -print_final_stats=1 \
-		>/dev/null 2>&1 && echo "  PASSED" || echo "  FAILED"
+		>/dev/null 2>&1 || { echo "  FAILED"; exit 1; }
+	@echo "  PASSED"
 	@echo "=== Smoke test: JSON unmarshal ($(FUZZ_SECONDS)s) ==="
 	@ASAN_OPTIONS=detect_leaks=0 \
-	UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=0 \
+	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	$(FUZZ_BUILD)/fuzz_json_unmarshal corpus/json/ \
 		-max_total_time=$(FUZZ_SECONDS) -print_final_stats=1 \
-		>/dev/null 2>&1 && echo "  PASSED" || echo "  FAILED"
+		>/dev/null 2>&1 || { echo "  FAILED"; exit 1; }
+	@echo "  PASSED"
 
 clean:
 	rm -rf $(FUZZ_BUILD)

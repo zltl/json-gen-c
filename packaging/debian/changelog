@@ -1,3 +1,17 @@
+json-gen-c (1.2.0-1) unstable; urgency=medium
+
+  * Release v1.2.0:
+    - Standalone zero-dependency generated C11 runtime (JSON, MessagePack, CBOR).
+    - Structured JSON error reporting (json_unmarshal_<T>_ex), zero-copy selective
+      field skipping, and fast int64/sstr serialization.
+    - Hardened MessagePack & CBOR codecs (linear nested unpacking, float16, tags,
+      indefinite-length skip, overflow & depth guards, copy/move helpers).
+    - Upgraded C++17 wrapper, Rust serde, Go encoding/json, LSP server, and
+      VS Code extension.
+    - Expanded schema compatibility checker (--check-compat) and --validate-only.
+
+ -- json-gen-c maintainers <maintainers@json-gen-c.invalid>  Fri, 25 Dec 2026 16:00:00 +0000
+
 json-gen-c (0.9.0-1) unstable; urgency=medium
 
   * Initial packaging for Debian.
@@ -5,4 +19,4 @@ json-gen-c (0.9.0-1) unstable; urgency=medium
     maps, optional/nullable fields, precise-width integers, JSON field
     aliases, default values, and custom allocator hooks.
 
- -- json-gen-c maintainers <https://github.com/zltl/json-gen-c>  Sun, 01 Jan 2025 00:00:00 +0000
+ -- json-gen-c maintainers <maintainers@json-gen-c.invalid>  Wed, 01 Jan 2025 00:00:00 +0000

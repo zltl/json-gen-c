@@ -47,7 +47,7 @@ jobs:
         run: |
           cp -r packaging/debian .
       - name: Build package
-        run: dpkg-buildpackage -us -uc -b 2>&1 || echo "Build completed (may have warnings)"
+        run: dpkg-buildpackage -us -uc -b
       - name: Lint package
         run: |
           if ls ../*.deb 1>/dev/null 2>&1; then
@@ -78,24 +78,30 @@ jobs:
           # Override source to use local checkout
           cat > PKGBUILD.local <<'EOF'
           pkgname=json-gen-c
-          pkgver=0.9.0
+          pkgver=1.2.0
           pkgrel=1
-          pkgdesc='Schema-first JSON code generator for C'
+          pkgdesc='Schema-first JSON, MessagePack, and CBOR code generator for C/C++/Rust/Go'
           arch=('x86_64' 'aarch64')
           url='https://github.com/zltl/json-gen-c'
           license=('GPL-3.0-or-later')
           depends=('glibc')
           makedepends=('gcc' 'make' 'vim')
-          
+
           build() {
               cd "$startdir/../.."
               make -j$(nproc)
           }
-          
+
+          check() {
+              cd "$startdir/../.."
+              ./build/bin/json-gen-c --version
+              ./build/bin/json-gen-c --validate-only -in test/test.json-gen-c
+          }
+
           package() {
               cd "$startdir/../.."
               make install DESTDIR="${pkgdir}" PREFIX=/usr
           }
           EOF
           chown builder:builder PKGBUILD.local
-          su builder -c "makepkg -p PKGBUILD.local -sf --noconfirm" || echo "Build completed"
+          su builder -c "makepkg -p PKGBUILD.local -sf --noconfirm"

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(json-gen-c
-    VERSION 0.9.0
-    DESCRIPTION "Generate C code for JSON serialization and deserialization"
+    VERSION 1.2.0
+    DESCRIPTION "Schema-first JSON, MessagePack, and CBOR code generator for C, C++, Rust, and Go"
     LANGUAGES C
 )
 
@@ -9,7 +9,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 option(JSON_GEN_C_DEBUG "Enable debug output" OFF)
-option(JSON_GEN_C_SANITIZE "Enable AddressSanitizer" OFF)
+option(JSON_GEN_C_SANITIZE "Enable AddressSanitizer/UBSan" OFF)
 
 include(CTest)
 
@@ -18,7 +18,6 @@ include(CTest)
 #==============================================================================
 find_program(XXD_EXECUTABLE xxd)
 
-# Portable xxd replacement using CMake's file(READ ... HEX) + a small script
 if(NOT XXD_EXECUTABLE)
     set(XXD_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxd.cmake")
     if(NOT EXISTS "${XXD_SCRIPT}")
@@ -31,7 +30,6 @@ endif()
 # Generate embedded code arrays via xxd
 #==============================================================================
 
-# extra_codes.inc: embed json_parse.c and json_parse.h
 set(GENCODE_EXTRA_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/gencode")
 set(GENCODE_EXTRA_INC "${GENCODE_EXTRA_DIR}/extra_codes.inc")
 file(MAKE_DIRECTORY "${GENCODE_EXTRA_DIR}")
@@ -68,7 +66,6 @@ else()
     )
 endif()
 
-# extra_codes_msgpack.inc: embed msgpack_codec.c and msgpack_codec.h
 set(GENCODE_MSGPACK_INC "${GENCODE_EXTRA_DIR}/extra_codes_msgpack.inc")
 
 if(XXD_EXECUTABLE)
@@ -103,7 +100,6 @@ else()
     )
 endif()
 
-# extra_codes_cbor.inc: embed cbor_codec.c and cbor_codec.h
 set(GENCODE_CBOR_INC "${GENCODE_EXTRA_DIR}/extra_codes_cbor.inc")
 
 if(XXD_EXECUTABLE)
@@ -138,7 +134,6 @@ else()
     )
 endif()
 
-# extra_codes_sstr.inc: embed sstr.c and sstr.h
 set(MAIN_EXTRA_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/main")
 set(MAIN_EXTRA_INC "${MAIN_EXTRA_DIR}/extra_codes_sstr.inc")
 file(MAKE_DIRECTORY "${MAIN_EXTRA_DIR}")
@@ -195,9 +190,7 @@ add_library(json_gen_c_utils STATIC ${UTILS_SOURCES})
 target_include_directories(json_gen_c_utils PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
-if(WIN32)
-    # Windows: no pthreads needed; compat.h uses CRITICAL_SECTION
-else()
+if(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(json_gen_c_utils PUBLIC Threads::Threads)
 endif()
@@ -255,25 +248,22 @@ target_link_libraries(json-gen-c PRIVATE
     json_gen_c_lsp
     json_gen_c_utils
 )
-target_compile_definitions(json-gen-c PRIVATE
-    JSON_GEN_C_VERSION="${PROJECT_VERSION}"
-)
 
-# Optional flags
-if(JSON_GEN_C_DEBUG)
-    target_compile_definitions(json-gen-c PRIVATE JSON_DEBUG)
-endif()
-if(JSON_GEN_C_SANITIZE)
-    if(MSVC)
-        target_compile_options(json-gen-c PRIVATE /fsanitize=address)
-    else()
-        target_compile_options(json-gen-c PRIVATE -fsanitize=address)
-        target_link_options(json-gen-c PRIVATE -fsanitize=address)
-    endif()
-endif()
-
-# Compiler warnings
+# Common definitions, warnings, debug, and sanitizer flags across all targets
 foreach(tgt json_gen_c_utils json_gen_c_struct json_gen_c_gencode json_gen_c_lsp json-gen-c)
+    target_compile_definitions(${tgt} PRIVATE
+        JSON_GEN_C_VERSION="${PROJECT_VERSION}"
+    )
+    if(JSON_GEN_C_DEBUG)
+        target_compile_definitions(${tgt} PRIVATE JSON_DEBUG)
+    endif()
+    if(JSON_GEN_C_SANITIZE)
+        if(MSVC)
+            target_compile_options(${tgt} PRIVATE /fsanitize=address)
+        else()
+            target_compile_options(${tgt} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+        endif()
+    endif()
     if(MSVC)
         target_compile_options(${tgt} PRIVATE /W4 /WX /utf-8)
         target_compile_definitions(${tgt} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -282,10 +272,19 @@ foreach(tgt json_gen_c_utils json_gen_c_struct json_gen_c_gencode json_gen_c_lsp
     endif()
 endforeach()
 
+if(JSON_GEN_C_SANITIZE AND NOT MSVC)
+    target_link_options(json-gen-c PRIVATE -fsanitize=address,undefined)
+endif()
+
 if(BUILD_TESTING)
     add_test(
         NAME json-gen-c-version
         COMMAND json-gen-c --version
+    )
+
+    add_test(
+        NAME json-gen-c-validate
+        COMMAND json-gen-c --validate-only -in "${CMAKE_CURRENT_SOURCE_DIR}/test/test.json-gen-c"
     )
 
     find_package(Python3 COMPONENTS Interpreter)
@@ -314,7 +313,6 @@ install(FILES doc/json-gen-c.1
     DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
 )
 
-# CMake package config for find_package(JsonGenC)
 install(EXPORT json-gen-c-targets
     FILE JsonGenCTargets.cmake
     NAMESPACE JsonGenC::
@@ -339,7 +337,6 @@ install(FILES
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/JsonGenC"
 )
 
-# pkg-config
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/json-gen-c.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/json-gen-c.pc"

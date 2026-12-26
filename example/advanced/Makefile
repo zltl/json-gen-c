@@ -1,11 +1,6 @@
 # Advanced example Makefile for json-gen-c
 include ../../build.mk
 
-# Override: we're two levels deep under example/advanced/
-override ROOT_DIR := $(abspath $(CURDIR)/../..)
-override BUILD_DIR := $(ROOT_DIR)/build
-override JSON_GEN_C := $(BUILD_DIR)/bin/json-gen-c
-
 .PHONY: all clean run
 
 # Build directory
@@ -33,8 +28,8 @@ json.gen.c sstr.c: advanced.json-gen-c $(JSON_GEN_C)
 	@echo "Generating advanced example structures..."
 	$(JSON_GEN_C) -in advanced.json-gen-c -out .
 
-# Compile generated files
-$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(EXAMPLE_BUILD)/%.o,$(src)),-I. -I$(ROOT_DIR)/src)))
+# Compile generated files (standalone: no -I$(ROOT_DIR)/src required)
+$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(EXAMPLE_BUILD)/%.o,$(src)),-I.)))
 
 # Compile example main
 $(eval $(call compile-c,$(EXAMPLE_SOURCE),$(EXAMPLE_OBJECT),-I.))
@@ -46,7 +41,7 @@ $(EXAMPLE_OBJECT): json.gen.c
 $(EXAMPLE): $(EXAMPLE_OBJECT) $(GENERATED_OBJECTS)
 	@echo "Linking advanced example: $@"
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -o $@
 
 #==============================================================================
 # Run example

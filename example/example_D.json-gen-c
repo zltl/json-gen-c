@@ -1,4 +1,4 @@
-// scarlar type D
+// scalar type D
 struct D {
     int int_val1;
     int int_val2;

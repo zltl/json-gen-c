@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "struct/struct_parse.h"
+#include "utils/diag.h"
 #include "utils/sstr.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -27,8 +28,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
 
-    /* Parse — errors are expected and handled internally. */
-    (void)struct_parser_parse(parser, input);
+    parser->name = "<fuzz>";
+    parser->diag = diag_engine_new("<fuzz>", sstr_cstr(input), sstr_length(input));
+
+    /* Parse and validate — errors are expected and handled internally. */
+    if (struct_parser_parse(parser, input) == 0) {
+        (void)struct_parser_validate_to(parser, NULL);
+    }
 
     struct_parser_free(parser);
     sstr_free(input);

@@ -12,6 +12,14 @@ __pycache__
 /package-lock.json
 /package.json
 /compile_commands.json
+*.d
 build/
 build-*/
+/benchmark/.deps/
+/benchmark/yyjson/
+/benchmark/json.gen.*
+/benchmark/msgpack.gen.*
+/benchmark/cbor.gen.*
+/benchmark/sstr.*
 /test/rust_test/target/
+/test/go_test/gen/

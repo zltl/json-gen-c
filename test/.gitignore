@@ -3,3 +3,4 @@ msgpack.gen*
 cbor.gen*
 json_gen_c.gen.*
 sstr*
+go_test/gen/

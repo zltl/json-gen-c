@@ -2,7 +2,7 @@
 # Includes common build configuration
 include build.mk
 
-.PHONY: all libs clean example benchmark benchmark-deps benchmark-repro install uninstall test doxygen fuzz
+.PHONY: all libs clean example benchmark benchmark-deps benchmark-repro install uninstall test test-all doxygen fuzz debug sanitize show-config
 .DEFAULT_GOAL := all
 
 # Installation directories (standard DESTDIR + PREFIX pattern)
@@ -19,7 +19,7 @@ BENCH_OPT_FLAGS ?= -O2 -DNDEBUG
 UTILS_SOURCES := $(wildcard src/utils/*.c)
 UTILS_OBJECTS := $(patsubst src/utils/%.c,$(BUILD_DIR)/obj/utils/%.o,$(UTILS_SOURCES))
 
-# Struct library sources  
+# Struct library sources
 STRUCT_SOURCES := $(wildcard src/struct/*.c) $(wildcard src/compat/*.c)
 STRUCT_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(STRUCT_SOURCES))
 
@@ -34,6 +34,9 @@ MAIN_OBJECTS := $(patsubst src/main/%.c,$(BUILD_DIR)/obj/main/%.o,$(MAIN_SOURCES
 # LSP library sources
 LSP_SOURCES := $(wildcard src/lsp/*.c)
 LSP_OBJECTS := $(patsubst src/lsp/%.c,$(BUILD_DIR)/obj/lsp/%.o,$(LSP_SOURCES))
+
+ALL_OBJECTS := $(UTILS_OBJECTS) $(STRUCT_OBJECTS) $(GENCODE_OBJECTS) $(MAIN_OBJECTS) $(LSP_OBJECTS)
+ALL_DEPS := $(ALL_OBJECTS:.o=.d)
 
 # Extra code generation for gencode
 GENCODE_EXTRA := $(BUILD_DIR)/obj/gencode/extra_codes.inc
@@ -106,13 +109,17 @@ $(MAIN_OBJECTS): $(MAIN_EXTRA)
 # Main executable
 $(eval $(call link-exe,$(JSON_GEN_C),$(MAIN_OBJECTS),$(GENCODE_LIB) $(STRUCT_LIB) $(LSP_LIB) $(UTILS_LIB)))
 
+# Include auto-generated header dependency files
+-include $(ALL_DEPS)
+
 #==============================================================================
 # Subdirectory targets
 #==============================================================================
 
 example: $(JSON_GEN_C)
-	@echo "Building example..."
+	@echo "Building examples..."
 	$(MAKE) -C example
+	$(MAKE) -C example/advanced
 
 benchmark: $(JSON_GEN_C)
 	@echo "Building benchmark..."
@@ -132,6 +139,10 @@ benchmark-repro: benchmark-deps
 test: $(JSON_GEN_C)
 	@echo "Building and running tests..."
 	$(MAKE) -C test run
+
+test-all: $(JSON_GEN_C)
+	@echo "Building and running full test matrix (C/C++/LSP/Rust/Go/standalone)..."
+	$(MAKE) -C test run run-rust run-go
 
 fuzz: $(JSON_GEN_C)
 	@echo "Building fuzz harnesses..."
@@ -160,8 +171,10 @@ clean:
 	@echo "Cleaning build artifacts..."
 	rm -rf $(BUILD_DIR)
 	$(MAKE) clean -C example
-	$(MAKE) clean -C benchmark  
+	$(MAKE) clean -C example/advanced
+	$(MAKE) clean -C benchmark
 	$(MAKE) clean -C test
+	$(MAKE) clean -C fuzz
 
 #==============================================================================
 # Documentation
@@ -182,12 +195,13 @@ doxygen:
 debug: JSON_DEBUG=1
 debug: all
 
-sanitize: JSON_SANITIZE=1  
+sanitize: JSON_SANITIZE=1
 sanitize: all
 
 # Show build configuration
 show-config:
 	@echo "Build Configuration:"
+	@echo "  VERSION: $(JSON_GEN_C_VERSION)"
 	@echo "  ROOT_DIR: $(ROOT_DIR)"
 	@echo "  BUILD_DIR: $(BUILD_DIR)"
 	@echo "  CC: $(CC)"
@@ -196,5 +210,3 @@ show-config:
 	@echo "  CXXFLAGS: $(CXXFLAGS)"
 	@echo "  JSON_DEBUG: $(JSON_DEBUG)"
 	@echo "  JSON_SANITIZE: $(JSON_SANITIZE)"
-
-.PHONY: debug sanitize show-config

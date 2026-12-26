@@ -1,8 +1,8 @@
 prefix=@CMAKE_INSTALL_PREFIX@
 exec_prefix=${prefix}
-bindir=${exec_prefix}/@CMAKE_INSTALL_BINDIR@
+bindir=@CMAKE_INSTALL_FULL_BINDIR@
 
 Name: json-gen-c
-Description: Generate C code for JSON serialization and deserialization
+Description: Schema-first JSON, MessagePack, and CBOR code generator for C, C++, Rust, and Go
 Version: @PROJECT_VERSION@
 generator=${bindir}/json-gen-c

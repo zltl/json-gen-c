@@ -1,21 +1,27 @@
-# Maintainer: json-gen-c maintainers <https://github.com/zltl/json-gen-c>
+# Maintainer: json-gen-c maintainers <maintainers@json-gen-c.invalid>
 
 pkgname=json-gen-c
-pkgver=0.9.0
+pkgver=1.2.0
 pkgrel=1
-pkgdesc='Schema-first JSON code generator for C'
+pkgdesc='Schema-first JSON, MessagePack, and CBOR code generator for C/C++/Rust/Go'
 arch=('x86_64' 'aarch64')
 url='https://github.com/zltl/json-gen-c'
 license=('GPL-3.0-or-later')
 depends=('glibc')
 makedepends=('gcc' 'make' 'vim')  # vim provides xxd
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/zltl/${pkgname}/archive/refs/tags/v${pkgver}.tar.gz")
-# TODO: Update sha256sum after creating the v0.9.0 release tag
+# TODO: Update sha256sum after publishing the v1.2.0 release tag
 sha256sums=('SKIP')
 
 build() {
     cd "${pkgname}-${pkgver}"
     make -j"$(nproc)"
+}
+
+check() {
+    cd "${pkgname}-${pkgver}"
+    ./build/bin/json-gen-c --version
+    ./build/bin/json-gen-c --validate-only -in test/test.json-gen-c
 }
 
 package() {

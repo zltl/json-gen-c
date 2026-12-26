@@ -24,12 +24,12 @@ EXAMPLE := $(EXAMPLE_BUILD)/example
 all: $(EXAMPLE)
 
 # Generate example structures
-json.gen.c sstr.c: example.json-gen-c $(JSON_GEN_C)
+json.gen.c sstr.c: example.json-gen-c example_D.json-gen-c $(JSON_GEN_C)
 	@echo "Generating example structures..."
 	$(JSON_GEN_C) -in example.json-gen-c -out .
 
-# Compile generated files
-$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(EXAMPLE_BUILD)/%.o,$(src)),-I. -I$(ROOT_DIR)/src)))
+# Compile generated files (standalone: no -I$(ROOT_DIR)/src required)
+$(foreach src,$(GENERATED_SOURCES),$(eval $(call compile-c,$(src),$(patsubst %.c,$(EXAMPLE_BUILD)/%.o,$(src)),-I.)))
 
 # Compile example main
 $(eval $(call compile-c,$(EXAMPLE_SOURCE),$(EXAMPLE_OBJECT),-I.))
@@ -41,7 +41,7 @@ $(EXAMPLE_OBJECT): json.gen.c
 $(EXAMPLE): $(EXAMPLE_OBJECT) $(GENERATED_OBJECTS)
 	@echo "Linking example: $@"
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -o $@
 
 #==============================================================================
 # Run example

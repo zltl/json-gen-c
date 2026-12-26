@@ -11,26 +11,31 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: install dependencies
-      run: sudo apt install -y libbenchmark-dev libgtest-dev libcjson-dev doxygen
     - name: Checkout code
-      uses: actions/checkout@v2
-    - name: make clean
-      run: make clean
-    - name: make
-      run: make
-    - name: make example
-      run: make example
-    - name: run example
-      run: ./build/example/example
-    - name: build and run tests
-      run: make test
-    - name: run individual tests
+      uses: actions/checkout@v4
+    - name: install dependencies
       run: |
-        cd test
-        make run-unit
-        make run-enhanced
-        make run-empty-array
+        sudo apt-get update
+        sudo apt-get install -y xxd libgtest-dev doxygen cmake meson ninja-build python3
+    - name: build with Make
+      run: make clean && make -j$(nproc)
+    - name: build and run examples
+      run: |
+        make example
+        ./build/example/example
+        ./build/example/advanced/advanced
+    - name: build and run tests (C/C++/standalone/LSP)
+      run: make test
+    - name: build and test with CMake
+      run: |
+        cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
+        cmake --build build-cmake -j$(nproc)
+        ctest --test-dir build-cmake --output-on-failure
+    - name: build and test with Meson
+      run: |
+        meson setup build-meson --buildtype=release
+        meson compile -C build-meson
+        meson test -C build-meson --print-errorlogs
     - name: generate documentation
       run: make doxygen
 
@@ -38,12 +43,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: install dependencies
-      run: sudo apt install -y libgtest-dev
     - name: Checkout code
-      uses: actions/checkout@v2
+      uses: actions/checkout@v4
+    - name: install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xxd libgtest-dev python3
     - name: build with sanitizers
-      run: JSON_SANITIZE=1 make
+      run: JSON_SANITIZE=1 make -j$(nproc)
     - name: run tests with sanitizers
       env:
         ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
@@ -64,9 +71,7 @@ jobs:
     - name: Verify binary runs
       run: build\Release\json-gen-c.exe --version
     - name: Test code generation
-      run: |
-        mkdir testout
-        build\Release\json-gen-c.exe -in test\test.json-gen-c -out testout
+      run: build\Release\json-gen-c.exe -in test\test.json-gen-c -out testout
       shell: cmd
 
   windows-mingw:
@@ -97,8 +102,6 @@ jobs:
       run: ./build-mingw/json-gen-c.exe --version
       shell: msys2 {0}
     - name: Test code generation
-      run: |
-        mkdir testout
-        ./build-mingw/json-gen-c.exe -in test/test.json-gen-c -out testout
+      run: ./build-mingw/json-gen-c.exe -in test/test.json-gen-c -out testout
       shell: msys2 {0}
 
