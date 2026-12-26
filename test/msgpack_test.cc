@@ -563,3 +563,85 @@ TEST(MsgpackEdge, InvalidData) {
 
     Scalar_clear(&s);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * v1.2.0 Copy / Move & Hardening tests
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+TEST(MsgpackCopyMove, StructAndOneofCopyMove) {
+    struct Scalar src, cp, mv;
+    Scalar_init(&src);
+    Scalar_init(&cp);
+    Scalar_init(&mv);
+    src.i = 99;
+    src.l = -123456789LL;
+    sstr_append_cstr(src.s, "independent");
+
+    ASSERT_EQ(0, Scalar_copy(&cp, &src));
+    EXPECT_EQ(cp.i, 99);
+    EXPECT_STREQ(sstr_cstr(cp.s), "independent");
+    /* Mutate src and ensure cp is independent */
+    sstr_clear(src.s);
+    sstr_append_cstr(src.s, "mutated");
+    EXPECT_STREQ(sstr_cstr(cp.s), "independent");
+
+    ASSERT_EQ(0, Scalar_move(&mv, &cp));
+    EXPECT_EQ(mv.i, 99);
+    EXPECT_STREQ(sstr_cstr(mv.s), "independent");
+
+    /* Double clear must be safe */
+    Scalar_clear(&cp);
+    Scalar_clear(&cp);
+    Scalar_clear(&mv);
+    Scalar_clear(&src);
+
+    struct Drawing d1, d2, d3;
+    Drawing_init(&d1);
+    Drawing_init(&d2);
+    Drawing_init(&d3);
+    sstr_append_cstr(d1.name, "fig");
+    d1.shape.tag = Shape_circle;
+    Circle_init(&d1.shape.value.circle);
+    d1.shape.value.circle.radius = 4.25f;
+
+    ASSERT_EQ(0, Drawing_copy(&d2, &d1));
+    EXPECT_STREQ(sstr_cstr(d2.name), "fig");
+    EXPECT_EQ(d2.shape.tag, Shape_circle);
+    EXPECT_FLOAT_EQ(d2.shape.value.circle.radius, 4.25f);
+
+    ASSERT_EQ(0, Drawing_move(&d3, &d2));
+    EXPECT_EQ(d3.shape.tag, Shape_circle);
+    EXPECT_FLOAT_EQ(d3.shape.value.circle.radius, 4.25f);
+
+    Drawing_clear(&d1);
+    Drawing_clear(&d2);
+    Drawing_clear(&d3);
+}
+
+TEST(MsgpackHardening, CraftedHugeCountRejected) {
+    /* Map with 1 key "dyn_strings" -> array32 claiming 0xffffffff elements */
+    const unsigned char crafted[] = {
+        0x81, /* fixmap(1) */
+        0xab, 'd','y','n','_','s','t','r','i','n','g','s',
+        0xdd, 0xff, 0xff, 0xff, 0xff /* array32(4294967295) */
+    };
+    struct WithArrays wa;
+    WithArrays_init(&wa);
+    EXPECT_NE(0, msgpack_unpack_WithArrays(crafted, sizeof(crafted), &wa));
+    WithArrays_clear(&wa);
+}
+
+TEST(MsgpackHardening, SkipBinAndExtUnknownFields) {
+    /* fixmap(3): "u1" -> bin8(2){0xaa,0xbb}, "u2" -> fixext1(1){0x42}, "i" -> 77 */
+    const unsigned char payload[] = {
+        0x83,
+        0xa2, 'u', '1', 0xc4, 0x02, 0xaa, 0xbb,
+        0xa2, 'u', '2', 0xd4, 0x01, 0x42,
+        0xa1, 'i', 0x4d
+    };
+    struct Scalar s;
+    Scalar_init(&s);
+    ASSERT_EQ(0, msgpack_unpack_Scalar(payload, sizeof(payload), &s));
+    EXPECT_EQ(s.i, 77);
+    Scalar_clear(&s);
+}

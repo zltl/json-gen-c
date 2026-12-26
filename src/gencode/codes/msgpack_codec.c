@@ -8,7 +8,7 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
+#include <limits.h>
 
 /* Suppress unused-function warnings: not every schema uses every type. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -166,6 +166,10 @@ static MP_UNUSED void mp_pack_str(sstr_t out, const char *s, uint32_t len) {
 }
 
 static MP_UNUSED void mp_pack_sstr(sstr_t out, sstr_t s) {
+    if (s == NULL) {
+        mp_pack_str(out, "", 0);
+        return;
+    }
     mp_pack_str(out, sstr_cstr(s), (uint32_t)sstr_length(s));
 }
 
@@ -201,12 +205,20 @@ static MP_UNUSED void mp_pack_map_header(sstr_t out, uint32_t count) {
     }
 }
 
+static inline MP_UNUSED int mp_check_alloc_count(size_t count, size_t elem_size) {
+    return (count <= (size_t)INT_MAX && elem_size > 0 && count <= SIZE_MAX / elem_size) ? 0 : -1;
+}
+
 /* ── Unpack (decode) ────────────────────────────────────────────────── */
 
 static MP_UNUSED int mp_reader_init(struct mp_reader *r, const unsigned char *data, size_t len) {
+    if (!r) return -1;
+    r->data = NULL;
+    r->len = 0;
+    r->pos = 0;
+    if (!data && len > 0) return -1;
     r->data = data;
     r->len = len;
-    r->pos = 0;
     return 0;
 }
 
@@ -216,7 +228,7 @@ static MP_UNUSED int mp_peek(struct mp_reader *r) {
 }
 
 static MP_UNUSED int mp_read_bytes(struct mp_reader *r, size_t n, const unsigned char **out) {
-    if (r->pos + n > r->len) return -1;
+    if (n > r->len - r->pos) return -1;
     *out = r->data + r->pos;
     r->pos += n;
     return 0;
@@ -270,10 +282,13 @@ static MP_UNUSED int mp_unpack_int64(struct mp_reader *r, int64_t *out) {
         if (mp_read_bytes(r, 4, &p) < 0) return -1;
         *out = (int64_t)mp_load_be32(p);
         return 0;
-    case MP_UINT64:
+    case MP_UINT64: {
         if (mp_read_bytes(r, 8, &p) < 0) return -1;
-        *out = (int64_t)mp_load_be64(p);
+        uint64_t uv = mp_load_be64(p);
+        if (uv > (uint64_t)INT64_MAX) return -1;
+        *out = (int64_t)uv;
         return 0;
+    }
     case MP_INT8:
         if (mp_read1(r, &b) < 0) return -1;
         *out = (int64_t)(int8_t)b;
@@ -321,23 +336,35 @@ static MP_UNUSED int mp_unpack_uint64(struct mp_reader *r, uint64_t *out) {
         if (mp_read_bytes(r, 8, &p) < 0) return -1;
         *out = mp_load_be64(p);
         return 0;
-    /* Also accept signed types and cast */
-    case MP_INT8:
+    /* Also accept non-negative signed integer encodings */
+    case MP_INT8: {
         if (mp_read1(r, &b) < 0) return -1;
-        *out = (uint64_t)(int8_t)b;
+        int8_t sv = (int8_t)b;
+        if (sv < 0) return -1;
+        *out = (uint64_t)sv;
         return 0;
-    case MP_INT16:
+    }
+    case MP_INT16: {
         if (mp_read_bytes(r, 2, &p) < 0) return -1;
-        *out = (uint64_t)(int16_t)mp_load_be16(p);
+        int16_t sv = (int16_t)mp_load_be16(p);
+        if (sv < 0) return -1;
+        *out = (uint64_t)sv;
         return 0;
-    case MP_INT32:
+    }
+    case MP_INT32: {
         if (mp_read_bytes(r, 4, &p) < 0) return -1;
-        *out = (uint64_t)(int32_t)mp_load_be32(p);
+        int32_t sv = (int32_t)mp_load_be32(p);
+        if (sv < 0) return -1;
+        *out = (uint64_t)sv;
         return 0;
-    case MP_INT64:
+    }
+    case MP_INT64: {
         if (mp_read_bytes(r, 8, &p) < 0) return -1;
-        *out = (uint64_t)(int64_t)mp_load_be64(p);
+        int64_t sv = (int64_t)mp_load_be64(p);
+        if (sv < 0) return -1;
+        *out = (uint64_t)sv;
         return 0;
+    }
     default:
         return -1;
     }
@@ -383,6 +410,11 @@ static MP_UNUSED int mp_unpack_double(struct mp_reader *r, double *out) {
         return 0;
     }
     /* Also accept integers */
+    if (b == MP_UINT64) {
+        if (mp_read_bytes(r, 8, &p) < 0) return -1;
+        *out = (double)mp_load_be64(p);
+        return 0;
+    }
     r->pos--;  /* put back the tag byte */
     {
         int64_t iv;
@@ -465,7 +497,8 @@ static MP_UNUSED int mp_unpack_map_header(struct mp_reader *r, uint32_t *count) 
     return -1;
 }
 
-static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
+static MP_UNUSED int mp_unpack_skip_depth(struct mp_reader *r, int depth) {
+    if (depth > MSGPACK_MAX_DEPTH) return -1;
     if (r->pos >= r->len) return -1;
     unsigned char b = r->data[r->pos];
 
@@ -477,9 +510,9 @@ static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
 
     /* fixstr */
     if ((b & 0xe0) == MP_FIXSTR) {
-        uint32_t len = b & MP_FIXSTR_MASK;
+        size_t len = (size_t)(b & MP_FIXSTR_MASK);
         r->pos++;
-        if (r->pos + len > r->len) return -1;
+        if (len > r->len - r->pos) return -1;
         r->pos += len;
         return 0;
     }
@@ -488,8 +521,9 @@ static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
     if ((b & 0xf0) == MP_FIXARRAY) {
         uint32_t count = b & MP_FIXARRAY_MASK;
         r->pos++;
+        if ((size_t)count > r->len - r->pos) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
         }
         return 0;
     }
@@ -498,9 +532,10 @@ static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
     if ((b & 0xf0) == MP_FIXMAP) {
         uint32_t count = b & MP_FIXMAP_MASK;
         r->pos++;
+        if ((size_t)count > (r->len - r->pos) / 2) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;  /* key */
-            if (mp_unpack_skip(r) < 0) return -1;  /* value */
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;  /* key */
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;  /* value */
         }
         return 0;
     }
@@ -513,78 +548,129 @@ static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
         return 0;
     case MP_UINT8:
     case MP_INT8:
-        if (r->pos + 1 > r->len) return -1;
+        if (1 > r->len - r->pos) return -1;
         r->pos += 1;
         return 0;
     case MP_UINT16:
     case MP_INT16:
-        if (r->pos + 2 > r->len) return -1;
+    case MP_FIXEXT1:
+        if (2 > r->len - r->pos) return -1;
         r->pos += 2;
+        return 0;
+    case MP_FIXEXT2:
+        if (3 > r->len - r->pos) return -1;
+        r->pos += 3;
         return 0;
     case MP_UINT32:
     case MP_INT32:
     case MP_FLOAT32:
-        if (r->pos + 4 > r->len) return -1;
+        if (4 > r->len - r->pos) return -1;
         r->pos += 4;
+        return 0;
+    case MP_FIXEXT4:
+        if (5 > r->len - r->pos) return -1;
+        r->pos += 5;
         return 0;
     case MP_UINT64:
     case MP_INT64:
     case MP_FLOAT64:
-        if (r->pos + 8 > r->len) return -1;
+        if (8 > r->len - r->pos) return -1;
         r->pos += 8;
         return 0;
-    case MP_STR8: {
-        if (r->pos + 1 > r->len) return -1;
-        uint32_t len = r->data[r->pos]; r->pos++;
-        if (r->pos + len > r->len) return -1;
+    case MP_FIXEXT8:
+        if (9 > r->len - r->pos) return -1;
+        r->pos += 9;
+        return 0;
+    case MP_FIXEXT16:
+        if (17 > r->len - r->pos) return -1;
+        r->pos += 17;
+        return 0;
+    case MP_STR8:
+    case MP_BIN8: {
+        if (1 > r->len - r->pos) return -1;
+        size_t len = r->data[r->pos++];
+        if (len > r->len - r->pos) return -1;
         r->pos += len;
         return 0;
     }
-    case MP_STR16: {
-        if (r->pos + 2 > r->len) return -1;
-        uint32_t len = mp_load_be16(r->data + r->pos); r->pos += 2;
-        if (r->pos + len > r->len) return -1;
+    case MP_STR16:
+    case MP_BIN16: {
+        if (2 > r->len - r->pos) return -1;
+        size_t len = mp_load_be16(r->data + r->pos); r->pos += 2;
+        if (len > r->len - r->pos) return -1;
         r->pos += len;
         return 0;
     }
-    case MP_STR32: {
-        if (r->pos + 4 > r->len) return -1;
-        uint32_t len = mp_load_be32(r->data + r->pos); r->pos += 4;
-        if (r->pos + len > r->len) return -1;
+    case MP_STR32:
+    case MP_BIN32: {
+        if (4 > r->len - r->pos) return -1;
+        size_t len = mp_load_be32(r->data + r->pos); r->pos += 4;
+        if (len > r->len - r->pos) return -1;
+        r->pos += len;
+        return 0;
+    }
+    case MP_EXT8: {
+        if (1 > r->len - r->pos) return -1;
+        size_t len = r->data[r->pos++];
+        if (1 > r->len - r->pos) return -1;
+        r->pos++; /* ext type */
+        if (len > r->len - r->pos) return -1;
+        r->pos += len;
+        return 0;
+    }
+    case MP_EXT16: {
+        if (2 > r->len - r->pos) return -1;
+        size_t len = mp_load_be16(r->data + r->pos); r->pos += 2;
+        if (1 > r->len - r->pos) return -1;
+        r->pos++; /* ext type */
+        if (len > r->len - r->pos) return -1;
+        r->pos += len;
+        return 0;
+    }
+    case MP_EXT32: {
+        if (4 > r->len - r->pos) return -1;
+        size_t len = mp_load_be32(r->data + r->pos); r->pos += 4;
+        if (1 > r->len - r->pos) return -1;
+        r->pos++; /* ext type */
+        if (len > r->len - r->pos) return -1;
         r->pos += len;
         return 0;
     }
     case MP_ARRAY16: {
-        if (r->pos + 2 > r->len) return -1;
+        if (2 > r->len - r->pos) return -1;
         uint32_t count = mp_load_be16(r->data + r->pos); r->pos += 2;
+        if ((size_t)count > r->len - r->pos) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
         }
         return 0;
     }
     case MP_ARRAY32: {
-        if (r->pos + 4 > r->len) return -1;
+        if (4 > r->len - r->pos) return -1;
         uint32_t count = mp_load_be32(r->data + r->pos); r->pos += 4;
+        if ((size_t)count > r->len - r->pos) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
         }
         return 0;
     }
     case MP_MAP16: {
-        if (r->pos + 2 > r->len) return -1;
+        if (2 > r->len - r->pos) return -1;
         uint32_t count = mp_load_be16(r->data + r->pos); r->pos += 2;
+        if ((size_t)count > (r->len - r->pos) / 2) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;
-            if (mp_unpack_skip(r) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
         }
         return 0;
     }
     case MP_MAP32: {
-        if (r->pos + 4 > r->len) return -1;
+        if (4 > r->len - r->pos) return -1;
         uint32_t count = mp_load_be32(r->data + r->pos); r->pos += 4;
+        if ((size_t)count > (r->len - r->pos) / 2) return -1;
         for (uint32_t i = 0; i < count; i++) {
-            if (mp_unpack_skip(r) < 0) return -1;
-            if (mp_unpack_skip(r) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
+            if (mp_unpack_skip_depth(r, depth + 1) < 0) return -1;
         }
         return 0;
     }
@@ -593,12 +679,18 @@ static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
     }
 }
 
+static MP_UNUSED int mp_unpack_skip(struct mp_reader *r) {
+    return mp_unpack_skip_depth(r, 0);
+}
+
 /* Generic numeric helpers */
 static MP_UNUSED int mp_unpack_number_as_int64(struct mp_reader *r, int64_t *out) {
+    if (r->pos >= r->len) return -1;
     unsigned char b = r->data[r->pos];
     if (b == MP_FLOAT32 || b == MP_FLOAT64) {
         double d;
         if (mp_unpack_double(r, &d) < 0) return -1;
+        if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return -1;
         *out = (int64_t)d;
         return 0;
     }
@@ -606,10 +698,12 @@ static MP_UNUSED int mp_unpack_number_as_int64(struct mp_reader *r, int64_t *out
 }
 
 static MP_UNUSED int mp_unpack_number_as_uint64(struct mp_reader *r, uint64_t *out) {
+    if (r->pos >= r->len) return -1;
     unsigned char b = r->data[r->pos];
     if (b == MP_FLOAT32 || b == MP_FLOAT64) {
         double d;
         if (mp_unpack_double(r, &d) < 0) return -1;
+        if (!(d >= 0.0 && d < 18446744073709551616.0)) return -1;
         *out = (uint64_t)d;
         return 0;
     }

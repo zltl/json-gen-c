@@ -563,3 +563,95 @@ TEST(CborEdge, InvalidData) {
 
     Scalar_clear(&s);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * v1.2.0 Copy / Move, Float16, Tags & Hardening tests
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+TEST(CborCopyMove, StructAndOneofCopyMove) {
+    struct Scalar src, cp, mv;
+    Scalar_init(&src);
+    Scalar_init(&cp);
+    Scalar_init(&mv);
+    src.i = -17;
+    sstr_append_cstr(src.s, "cbor_copy");
+
+    ASSERT_EQ(0, Scalar_copy(&cp, &src));
+    EXPECT_EQ(cp.i, -17);
+    EXPECT_STREQ(sstr_cstr(cp.s), "cbor_copy");
+    sstr_clear(src.s);
+    sstr_append_cstr(src.s, "changed");
+    EXPECT_STREQ(sstr_cstr(cp.s), "cbor_copy");
+
+    ASSERT_EQ(0, Scalar_move(&mv, &cp));
+    EXPECT_EQ(mv.i, -17);
+    EXPECT_STREQ(sstr_cstr(mv.s), "cbor_copy");
+
+    Scalar_clear(&cp);
+    Scalar_clear(&cp);
+    Scalar_clear(&mv);
+    Scalar_clear(&src);
+
+    struct Drawing d1, d2, d3;
+    Drawing_init(&d1);
+    Drawing_init(&d2);
+    Drawing_init(&d3);
+    sstr_append_cstr(d1.name, "cbor_fig");
+    d1.shape.tag = Shape_circle;
+    Circle_init(&d1.shape.value.circle);
+    d1.shape.value.circle.radius = 8.5f;
+
+    ASSERT_EQ(0, Drawing_copy(&d2, &d1));
+    ASSERT_EQ(0, Drawing_move(&d3, &d2));
+    EXPECT_EQ(d3.shape.tag, Shape_circle);
+    EXPECT_FLOAT_EQ(d3.shape.value.circle.radius, 8.5f);
+
+    Drawing_clear(&d1);
+    Drawing_clear(&d2);
+    Drawing_clear(&d3);
+}
+
+TEST(CborHardening, CraftedHugeCountRejected) {
+    const unsigned char crafted[] = {
+        0xa1, /* map(1) */
+        0x6b, 'd','y','n','_','s','t','r','i','n','g','s',
+        0x9a, 0xff, 0xff, 0xff, 0xff /* array(4294967295) */
+    };
+    struct WithArrays wa;
+    WithArrays_init(&wa);
+    EXPECT_NE(0, cbor_unpack_WithArrays(crafted, sizeof(crafted), &wa));
+    WithArrays_clear(&wa);
+}
+
+TEST(CborFormat, Float16Decoding) {
+    /* map(2): "f" -> float16(1.5 = 0x3e00), "d" -> float16(-2.0 = 0xc000) */
+    const unsigned char payload[] = {
+        0xa2,
+        0x61, 'f', 0xf9, 0x3e, 0x00,
+        0x61, 'd', 0xf9, 0xc0, 0x00
+    };
+    struct Scalar s;
+    Scalar_init(&s);
+    ASSERT_EQ(0, cbor_unpack_Scalar(payload, sizeof(payload), &s));
+    EXPECT_FLOAT_EQ(s.f, 1.5f);
+    EXPECT_DOUBLE_EQ(s.d, -2.0);
+    Scalar_clear(&s);
+}
+
+TEST(CborFormat, TagUnwrappingAndIndefiniteSkip) {
+    /* map(3):
+       "u1" -> indefinite array [1, 2] (0x9f 0x01 0x02 0xff)
+       "u2" -> indefinite map {"x": 1} (0xbf 0x61 'x' 0x01 0xff)
+       "i"  -> tag(1) uint(42) (0xc1 0x18 0x2a) */
+    const unsigned char payload[] = {
+        0xa3,
+        0x62, 'u', '1', 0x9f, 0x01, 0x02, 0xff,
+        0x62, 'u', '2', 0xbf, 0x61, 'x', 0x01, 0xff,
+        0x61, 'i', 0xc1, 0x18, 0x2a
+    };
+    struct Scalar s;
+    Scalar_init(&s);
+    ASSERT_EQ(0, cbor_unpack_Scalar(payload, sizeof(payload), &s));
+    EXPECT_EQ(s.i, 42);
+    Scalar_clear(&s);
+}

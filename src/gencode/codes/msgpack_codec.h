@@ -26,6 +26,23 @@
 #define MP_FALSE         0xc2
 #define MP_TRUE          0xc3
 
+/* Binary & extension types */
+#define MP_BIN8          0xc4
+#define MP_BIN16         0xc5
+#define MP_BIN32         0xc6
+#define MP_EXT8          0xc7
+#define MP_EXT16         0xc8
+#define MP_EXT32         0xc9
+#define MP_FIXEXT1       0xd4
+#define MP_FIXEXT2       0xd5
+#define MP_FIXEXT4       0xd6
+#define MP_FIXEXT8       0xd7
+#define MP_FIXEXT16      0xd8
+
+#ifndef MSGPACK_MAX_DEPTH
+#define MSGPACK_MAX_DEPTH 256
+#endif
+
 /* Floats */
 #define MP_FLOAT32       0xca
 #define MP_FLOAT64       0xcb

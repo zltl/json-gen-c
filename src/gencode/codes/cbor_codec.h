@@ -32,6 +32,13 @@
 #define CB_AI_2BYTE      25  /* Next 2 bytes */
 #define CB_AI_4BYTE      26  /* Next 4 bytes */
 #define CB_AI_8BYTE      27  /* Next 8 bytes */
+#define CB_AI_INDEF      31  /* Indefinite length / break */
+
+#define CB_BREAK         0xff
+
+#ifndef CBOR_MAX_DEPTH
+#define CBOR_MAX_DEPTH   256
+#endif
 
 /* ── Simple values (major type 7) ───────────────────────────────────── */
 
