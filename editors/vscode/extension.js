@@ -10,6 +10,9 @@ function activate(context) {
     const config = vscode.workspace.getConfiguration('json-gen-c');
     const serverPath = config.get('serverPath', 'json-gen-c');
 
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.json-gen-c');
+    context.subscriptions.push(watcher);
+
     const serverOptions = {
         command: serverPath,
         args: ['--lsp'],
@@ -17,9 +20,12 @@ function activate(context) {
     };
 
     const clientOptions = {
-        documentSelector: [{ scheme: 'file', language: 'json-gen-c' }],
+        documentSelector: [
+            { scheme: 'file', language: 'json-gen-c' },
+            { scheme: 'untitled', language: 'json-gen-c' }
+        ],
         synchronize: {
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.json-gen-c')
+            fileEvents: watcher
         }
     };
 
@@ -30,13 +36,19 @@ function activate(context) {
         clientOptions
     );
 
-    client.start();
+    context.subscriptions.push(client);
+    client.start().catch((err) => {
+        vscode.window.showErrorMessage(
+            `Failed to start json-gen-c language server ("${serverPath}"): ${err.message}`
+        );
+    });
 }
 
 function deactivate() {
     if (client) {
         return client.stop();
     }
+    return undefined;
 }
 
 module.exports = { activate, deactivate };

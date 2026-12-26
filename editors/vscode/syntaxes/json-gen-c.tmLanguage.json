@@ -29,10 +29,11 @@
       "patterns": [
         {
           "name": "meta.preprocessor.include.json-gen-c",
-          "match": "(#include)\\s+(\"[^\"]*\")",
+          "match": "(#include)\\s+(?:\"([^\"]*)\"|<([^>]*)>)",
           "captures": {
             "1": { "name": "keyword.control.include.json-gen-c" },
-            "2": { "name": "string.quoted.double.json-gen-c" }
+            "2": { "name": "string.quoted.double.json-gen-c" },
+            "3": { "name": "string.quoted.other.lt-gt.include.json-gen-c" }
           }
         }
       ]
@@ -57,7 +58,7 @@
         },
         {
           "name": "storage.type.annotation.json-gen-c",
-          "match": "@deprecated"
+          "match": "@deprecated\\b"
         }
       ]
     },
@@ -65,7 +66,7 @@
       "patterns": [
         {
           "name": "meta.struct.json-gen-c",
-          "begin": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{",
+          "begin": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "beginCaptures": {
             "1": { "name": "keyword.declaration.struct.json-gen-c" },
             "2": { "name": "entity.name.type.struct.json-gen-c" }
@@ -83,7 +84,7 @@
       "patterns": [
         {
           "name": "meta.enum.json-gen-c",
-          "begin": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{",
+          "begin": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "beginCaptures": {
             "1": { "name": "keyword.declaration.enum.json-gen-c" },
             "2": { "name": "entity.name.type.enum.json-gen-c" }
@@ -108,7 +109,7 @@
       "patterns": [
         {
           "name": "meta.oneof.json-gen-c",
-          "begin": "\\b(oneof)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{",
+          "begin": "\\b(oneof)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "beginCaptures": {
             "1": { "name": "keyword.declaration.oneof.json-gen-c" },
             "2": { "name": "entity.name.type.oneof.json-gen-c" }
@@ -138,7 +139,7 @@
         },
         {
           "name": "variable.other.field.json-gen-c",
-          "match": "\\b([a-z_][a-z0-9_]*)\\b(?=\\s*(?:\\[|;|=))"
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*(?:\\[|;|=))"
         },
         {
           "name": "punctuation.terminator.semicolon.json-gen-c",
@@ -162,7 +163,15 @@
           "captures": {
             "1": { "name": "support.type.map.json-gen-c" },
             "2": { "name": "support.type.builtin.json-gen-c" },
-            "3": { "name": "support.type.builtin.json-gen-c" }
+            "3": {
+              "patterns": [
+                { "include": "#builtin-types" },
+                {
+                  "name": "entity.name.type.user.json-gen-c",
+                  "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+                }
+              ]
+            }
           }
         }
       ]
@@ -213,11 +222,11 @@
       "patterns": [
         {
           "name": "constant.numeric.float.json-gen-c",
-          "match": "-?\\d+\\.\\d+"
+          "match": "(?<![A-Za-z0-9_])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?\\b"
         },
         {
           "name": "constant.numeric.integer.json-gen-c",
-          "match": "-?\\d+"
+          "match": "(?<![A-Za-z0-9_])(?:-?0[xX][0-9a-fA-F]+|-?\\d+)\\b"
         }
       ]
     },

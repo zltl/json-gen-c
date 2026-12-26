@@ -11,6 +11,12 @@
 #include "utils/sstr.h"
 #include <stdio.h>
 
+/* Maximum JSON-RPC message payload size (16 MiB). */
+#define LSP_MAX_CONTENT_LENGTH (16 * 1024 * 1024)
+
+/* Maximum JSON nesting depth. */
+#define LSP_JSON_MAX_DEPTH 128
+
 /* Simple JSON value representation for LSP messages. */
 enum lsp_json_type {
     LSP_JSON_NULL,
@@ -40,14 +46,14 @@ struct lsp_json_value {
 };
 
 /**
- * @brief Read one JSON-RPC message from stdin.
- * Reads Content-Length header, then the JSON body.
+ * @brief Read one JSON-RPC message from stream.
+ * Reads Content-Length header (case-insensitive, size-capped), then JSON body.
  * @return Allocated sstr_t with JSON body, or NULL on EOF/error.
  */
 sstr_t lsp_jsonrpc_read(FILE *in);
 
 /**
- * @brief Write a JSON-RPC message to stdout.
+ * @brief Write a JSON-RPC message to stream.
  * Writes Content-Length header followed by the JSON body.
  */
 void lsp_jsonrpc_write(FILE *out, sstr_t json_body);
@@ -82,25 +88,29 @@ const char *lsp_json_string(struct lsp_json_value *val);
 long lsp_json_number(struct lsp_json_value *val);
 
 /**
- * @brief Build a JSON-RPC response message.
- * @param id Request ID (number).
- * @param result_json JSON string for the "result" field (already formatted).
- * @return Allocated sstr_t with the full JSON-RPC response.
+ * @brief Build a JSON-RPC response message for a numeric ID.
  */
 sstr_t lsp_jsonrpc_response(long id, const char *result_json);
 
 /**
+ * @brief Build a JSON-RPC response message for any valid ID (number, string, or null).
+ */
+sstr_t lsp_jsonrpc_response_val(const struct lsp_json_value *id,
+                                const char *result_json);
+
+/**
+ * @brief Build a JSON-RPC error response message for any valid ID (or NULL for null).
+ */
+sstr_t lsp_jsonrpc_error_val(const struct lsp_json_value *id,
+                             int code, const char *message);
+
+/**
  * @brief Build a JSON-RPC notification message.
- * @param method The method name.
- * @param params_json JSON string for the "params" field (already formatted).
- * @return Allocated sstr_t with the full JSON-RPC notification.
  */
 sstr_t lsp_jsonrpc_notification(const char *method, const char *params_json);
 
 /**
- * @brief Escape a string for JSON output.
- * @param s The string to escape.
- * @param out The sstr_t to append the escaped string to (with surrounding quotes).
+ * @brief Escape a string for JSON output (with surrounding quotes).
  */
 void lsp_json_escape_string(const char *s, sstr_t out);
 

@@ -23,7 +23,7 @@
   ],
   "folding": {
     "markers": {
-      "start": "^\\s*\\{",
+      "start": "\\{\\s*$",
       "end": "^\\s*\\}"
     }
   },

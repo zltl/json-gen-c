@@ -1,41 +1,39 @@
 # json-gen-c VS Code Extension
 
-Syntax highlighting, real-time diagnostics, and language support for `.json-gen-c` schema definition files.
+Syntax highlighting, real-time syntax and semantic diagnostics, hover documentation, go-to-definition, document outline, and code completion for `.json-gen-c` schema definition files.
 
 ## Features
 
-- **Syntax highlighting** for all schema language elements:
-  - Keywords: `struct`, `enum`, `oneof`
-  - Field modifiers: `optional`, `nullable`
-  - Builtin types: `int`, `long`, `float`, `double`, `bool`, `sstr_t`, precise-width integers
+- **Syntax highlighting** for the complete schema language:
+  - Keywords: `struct`, `enum`, `oneof`, `optional`, `nullable`
+  - Builtin types: `int`, `long`, `float`, `double`, `bool`, `sstr_t`, `int8_t`..`uint64_t`
   - Annotations: `@json "alias"`, `@tag "field"`, `@deprecated`
-  - `#include` directives
-  - `map<K, V>` generic syntax
-  - Array declarations (`[]`, `[N]`)
-  - Default values (`= 42`, `= "hello"`, `= true`)
-  - Comments (`//` line and `/* */` block)
-  - String and numeric literals
-  - User-defined type references
+  - `#include "..."` and `#include <...>` directives
+  - `map<sstr_t, V>` generic syntax (with builtin or user-defined value types)
+  - Dynamic and fixed-size arrays (`[]`, `[N]`), default values, comments, strings, and numbers
+  - User-defined type references (including Allman brace style and camelCase names)
 
-- **Language Server (LSP)**:
-  - Real-time parse error diagnostics as you type
-  - Schema validation (undefined types, duplicate fields, etc.)
-  - Code completion for keywords, types, and annotations
-  - Hover info for type references
+- **Language Server (`json-gen-c --lsp`)**:
+  - Real-time syntax **and semantic** diagnostics (undefined types, duplicate fields/JSON keys, invalid default values, by-value cycles)
+  - **Hover** documentation for builtin types, structs, enums, and oneofs (with member/variant summaries)
+  - **Go to Definition** (`F12`) for referenced structs, enums, and oneofs (including across `#include`d files)
+  - **Document Symbols** (`Ctrl+Shift+O`) outline for structs, fields, enums, enum values, oneofs, and variants
+  - **Code Completion** for keywords, builtin types, annotations, and user-defined types in scope
+  - Full **multi-document** and `untitled` buffer support
 
 - **Language configuration**:
   - Bracket matching and auto-closing (`{}`, `[]`, `<>`, `""`)
   - Comment toggling (`Ctrl+/` for line, `Shift+Alt+A` for block)
-  - Code folding on braces
+  - Code folding on braces (`{` ... `}`)
   - Auto-indentation
 
 ## Install
 
 ### Prerequisites
 
-The language server requires the `json-gen-c` binary (v0.9.0+) to be installed and available in your PATH, or configured via the `json-gen-c.serverPath` setting.
+The language server requires the `json-gen-c` binary (v1.2.0+) to be installed and available in your `PATH`, or configured via the `json-gen-c.serverPath` setting.
 
-After installing `json-gen-c`, also install the extension's npm dependencies:
+Install the extension's npm dependencies:
 
 ```sh
 cd editors/vscode
@@ -61,46 +59,20 @@ cp -r editors/vscode ~/.vscode/extensions/json-gen-c
 
 Restart VS Code.
 
-### Method 3: VS Code CLI
+### Method 3: Package `.vsix`
 
 ```sh
-# Package and install (requires vsce)
 cd editors/vscode
 npm install
 npx @vscode/vsce package
-code --install-extension json-gen-c-0.9.0.vsix
+code --install-extension json-gen-c-1.2.0.vsix
 ```
 
 ## Configuration
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `json-gen-c.serverPath` | `"json-gen-c"` | Path to the `json-gen-c` executable (must support `--lsp` flag) |
-
-## Example
-
-```
-// User schema
-#include "common.json-gen-c"
-
-enum Color { RED, GREEN, BLUE }
-
-struct Person {
-    @json "user_name"
-    sstr_t name;
-    int age;
-    optional sstr_t email;
-    Color favorite_color;
-    int scores[];
-    bool active = true;
-}
-
-oneof Shape {
-    @tag "type"
-    Circle circle;
-    Rectangle rectangle;
-}
-```
+| `json-gen-c.serverPath` | `"json-gen-c"` | Path to the `json-gen-c` executable (must support `--lsp`) |
 
 ## License
 

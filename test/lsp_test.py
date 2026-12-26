@@ -275,6 +275,153 @@ def test_didclose_clears():
     check('clean shutdown', rc == 0)
 
 
+def test_semantic_diagnostics():
+    print('Test: semantic diagnostics for undefined type')
+    c = LSPClient(SERVER_PATH)
+    c.send({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})
+    c.recv()
+
+    c.send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {
+        'textDocument': {
+            'uri': 'file:///semantic.json-gen-c',
+            'languageId': 'json-gen-c',
+            'version': 1,
+            'text': 'struct Broken {\n    MissingType field;\n};'
+        }
+    }})
+    diag = c.recv()
+    diags = diag.get('params', {}).get('diagnostics', [])
+    check('reports semantic error for undefined type', len(diags) > 0)
+    if diags:
+        check('semantic error mentions MissingType', 'MissingType' in diags[0].get('message', ''))
+    rc = c.close()
+    check('clean shutdown', rc == 0)
+
+
+def test_hover_definition_symbols_and_completion():
+    print('Test: hover, definition, documentSymbol, and user-type completion')
+    c = LSPClient(SERVER_PATH)
+    c.send({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})
+    init = c.recv()
+    caps = init['result']['capabilities']
+    check('definitionProvider capability', caps.get('definitionProvider') is True)
+    check('documentSymbolProvider capability', caps.get('documentSymbolProvider') is True)
+
+    uri = 'file:///rich.json-gen-c'
+    doc = (
+        'enum Role { ADMIN, USER };\n'
+        'struct Addr {\n'
+        '    sstr_t city;\n'
+        '};\n'
+        'struct Person {\n'
+        '    sstr_t name;\n'
+        '    Role role;\n'
+        '    Addr home;\n'
+        '};\n'
+    )
+    c.send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {
+        'textDocument': {'uri': uri, 'languageId': 'json-gen-c', 'version': 1, 'text': doc}
+    }})
+    diag = c.recv()
+    check('valid rich schema has 0 diagnostics', len(diag.get('params', {}).get('diagnostics', [])) == 0)
+
+    # Hover on builtin sstr_t (line 5, col 5)
+    c.send({'jsonrpc': '2.0', 'id': 10, 'method': 'textDocument/hover', 'params': {
+        'textDocument': {'uri': uri}, 'position': {'line': 5, 'character': 5}
+    }})
+    h1 = c.recv()
+    v1 = (h1.get('result') or {}).get('contents', {}).get('value', '')
+    check('hover on sstr_t returns docs', 'sstr_t' in v1)
+
+    # Hover on user type Addr (line 7, col 5)
+    c.send({'jsonrpc': '2.0', 'id': 11, 'method': 'textDocument/hover', 'params': {
+        'textDocument': {'uri': uri}, 'position': {'line': 7, 'character': 5}
+    }})
+    h2 = c.recv()
+    v2 = (h2.get('result') or {}).get('contents', {}).get('value', '')
+    check('hover on Addr mentions struct Addr and city', 'Addr' in v2 and 'city' in v2)
+
+    # Go-to-definition on Addr (line 7, col 5) -> line 1
+    c.send({'jsonrpc': '2.0', 'id': 12, 'method': 'textDocument/definition', 'params': {
+        'textDocument': {'uri': uri}, 'position': {'line': 7, 'character': 5}
+    }})
+    dresp = c.recv()
+    loc = dresp.get('result')
+    check('definition resolves Addr to line 1',
+          isinstance(loc, dict) and loc.get('uri') == uri and
+          loc.get('range', {}).get('start', {}).get('line') == 1)
+
+    # Document symbols
+    c.send({'jsonrpc': '2.0', 'id': 13, 'method': 'textDocument/documentSymbol', 'params': {
+        'textDocument': {'uri': uri}
+    }})
+    sresp = c.recv()
+    syms = sresp.get('result', [])
+    sym_names = [s.get('name') for s in syms]
+    check('documentSymbol contains Role, Addr, Person',
+          'Role' in sym_names and 'Addr' in sym_names and 'Person' in sym_names)
+
+    # Completion includes user types
+    c.send({'jsonrpc': '2.0', 'id': 14, 'method': 'textDocument/completion', 'params': {
+        'textDocument': {'uri': uri}, 'position': {'line': 6, 'character': 4}
+    }})
+    cresp = c.recv()
+    labels = [it['label'] for it in cresp.get('result', [])]
+    check('completion includes user types Addr and Role', 'Addr' in labels and 'Role' in labels)
+
+    rc = c.close()
+    check('clean shutdown', rc == 0)
+
+
+def test_multidoc_and_jsonrpc_ids():
+    print('Test: multi-document isolation, string/zero IDs, and parse error')
+    c = LSPClient(SERVER_PATH)
+    c.send({'jsonrpc': '2.0', 'id': 'init-str', 'method': 'initialize', 'params': {}})
+    resp = c.recv()
+    check('echoes string request ID', resp and resp.get('id') == 'init-str')
+
+    # Zero request ID
+    c.send({'jsonrpc': '2.0', 'id': 0, 'method': 'textDocument/completion', 'params': {
+        'textDocument': {'uri': 'file:///none.json-gen-c'}, 'position': {'line': 0, 'character': 0}
+    }})
+    resp0 = c.recv()
+    check('echoes zero request ID', resp0 and resp0.get('id') == 0 and 'result' in resp0)
+
+    # Open two docs simultaneously
+    uri_a = 'file:///doc_a.json-gen-c'
+    uri_b = 'file:///doc_b.json-gen-c'
+    c.send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {
+        'textDocument': {'uri': uri_a, 'languageId': 'json-gen-c', 'version': 1, 'text': 'struct Alpha { int a; };'}
+    }})
+    c.recv()
+    c.send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {
+        'textDocument': {'uri': uri_b, 'languageId': 'json-gen-c', 'version': 1, 'text': 'struct Beta { int b; };'}
+    }})
+    c.recv()
+
+    # Close doc A, verify doc B still resolves symbols
+    c.send({'jsonrpc': '2.0', 'method': 'textDocument/didClose', 'params': {
+        'textDocument': {'uri': uri_a}
+    }})
+    c.recv()
+    c.send({'jsonrpc': '2.0', 'id': 20, 'method': 'textDocument/documentSymbol', 'params': {
+        'textDocument': {'uri': uri_b}
+    }})
+    sb = c.recv()
+    b_names = [s.get('name') for s in sb.get('result', [])]
+    check('doc B intact after closing doc A', 'Beta' in b_names and 'Alpha' not in b_names)
+
+    # Malformed JSON triggers -32700 parse error without crashing server
+    bad_body = b'{invalid json'
+    c.proc.stdin.write(f'Content-Length: {len(bad_body)}\r\n\r\n'.encode() + bad_body)
+    c.proc.stdin.flush()
+    err = c.recv()
+    check('malformed JSON returns -32700', err and err.get('error', {}).get('code') == -32700)
+
+    rc = c.close()
+    check('clean shutdown after parse error', rc == 0)
+
+
 if __name__ == '__main__':
     SERVER_PATH = find_server()
     print(f'Using server: {SERVER_PATH}\n')
@@ -287,6 +434,9 @@ if __name__ == '__main__':
     test_hover()
     test_unknown_method()
     test_didclose_clears()
+    test_semantic_diagnostics()
+    test_hover_definition_symbols_and_completion()
+    test_multidoc_and_jsonrpc_ids()
 
     print(f'\n{"=" * 40}')
     print(f'Results: {PASS} passed, {FAIL} failed')
