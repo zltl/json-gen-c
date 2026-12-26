@@ -14,6 +14,138 @@
 // Get the effective JSON key name for a field (json_name if set, otherwise name)
 #define JSON_KEY(f) ((f)->json_name ? (f)->json_name : (f)->name)
 
+// Append C string literal body (without surrounding quotes), escaping special chars.
+static void append_c_escaped(sstr_t out, sstr_t s) {
+    if (!s) return;
+    const unsigned char* p = (const unsigned char*)sstr_cstr(s);
+    size_t len = sstr_length(s);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = p[i];
+        switch (c) {
+            case '\"': sstr_append_cstr(out, "\\\""); break;
+            case '\\': sstr_append_cstr(out, "\\\\"); break;
+            case '\n': sstr_append_cstr(out, "\\n"); break;
+            case '\r': sstr_append_cstr(out, "\\r"); break;
+            case '\t': sstr_append_cstr(out, "\\t"); break;
+            case '\b': sstr_append_cstr(out, "\\b"); break;
+            case '\f': sstr_append_cstr(out, "\\f"); break;
+            default:
+                if (c < 0x20 || c == 0x7f) {
+                    char buf[8];
+                    snprintf(buf, sizeof(buf), "\\x%02x", (unsigned int)c);
+                    sstr_append_cstr(out, buf);
+                } else {
+                    sstr_append_of(out, (const char*)&c, 1);
+                }
+                break;
+        }
+    }
+}
+
+// Emit: <indent>sstr_append_of(out, "<json-escaped-key-literal>", <exact_byte_len>);\n
+static void emit_json_key_append(sstr_t out, const char* indent,
+                                 sstr_t key, int prepend_comma) {
+    sstr_t raw = sstr_new();
+    if (prepend_comma) {
+        sstr_append_of(raw, ",", 1);
+    }
+    sstr_append_of(raw, "\"", 1);
+    sstr_json_escape_string_append(raw, key);
+    sstr_append_of(raw, "\":", 2);
+
+    sstr_append_cstr(out, indent);
+    sstr_append_cstr(out, "sstr_append_of(out, \"");
+    append_c_escaped(out, raw);
+    sstr_printf_append(out, "\", %lu);\n", (unsigned long)sstr_length(raw));
+    sstr_free(raw);
+}
+
+// Emit default-value initializer for a scalar field (works for both _init and _copy).
+static void emit_field_default_assign(struct struct_field* field,
+                                      const char* obj_var,
+                                      const char* indent,
+                                      sstr_t source,
+                                      int check_oom) {
+    switch (field->type) {
+        case FIELD_TYPE_INT:
+        case FIELD_TYPE_BOOL:
+        case FIELD_TYPE_LONG:
+        case FIELD_TYPE_INT8:
+        case FIELD_TYPE_INT16:
+        case FIELD_TYPE_INT32:
+        case FIELD_TYPE_INT64:
+        case FIELD_TYPE_UINT8:
+        case FIELD_TYPE_UINT16:
+        case FIELD_TYPE_UINT32:
+        case FIELD_TYPE_UINT64:
+            if (field->has_default) {
+                if (field->type == FIELD_TYPE_INT64 &&
+                    sstr_compare_c(field->default_value, "-9223372036854775808") == 0) {
+                    sstr_printf_append(source, "%s%s->%S = (-9223372036854775807LL - 1);\n",
+                                       indent, obj_var, field->name);
+                } else if (field->type == FIELD_TYPE_INT64) {
+                    sstr_printf_append(source, "%s%s->%S = %SLL;\n",
+                                       indent, obj_var, field->name, field->default_value);
+                } else if (field->type == FIELD_TYPE_UINT64) {
+                    sstr_printf_append(source, "%s%s->%S = %SULL;\n",
+                                       indent, obj_var, field->name, field->default_value);
+                } else if (field->type == FIELD_TYPE_INT32 &&
+                           sstr_compare_c(field->default_value, "-2147483648") == 0) {
+                    sstr_printf_append(source, "%s%s->%S = (-2147483647 - 1);\n",
+                                       indent, obj_var, field->name);
+                } else if (field->type == FIELD_TYPE_UINT32) {
+                    sstr_printf_append(source, "%s%s->%S = %SU;\n",
+                                       indent, obj_var, field->name, field->default_value);
+                } else {
+                    sstr_printf_append(source, "%s%s->%S = %S;\n",
+                                       indent, obj_var, field->name, field->default_value);
+                }
+            } else {
+                sstr_printf_append(source, "%s%s->%S = 0;\n",
+                                   indent, obj_var, field->name);
+            }
+            break;
+        case FIELD_TYPE_FLOAT:
+        case FIELD_TYPE_DOUBLE:
+            if (field->has_default) {
+                sstr_printf_append(source, "%s%s->%S = %S;\n",
+                                   indent, obj_var, field->name, field->default_value);
+            } else {
+                sstr_printf_append(source, "%s%s->%S = 0.0;\n",
+                                   indent, obj_var, field->name);
+            }
+            break;
+        case FIELD_TYPE_SSTR:
+            if (field->has_default) {
+                sstr_printf_append(source, "%s%s->%S = sstr(\"",
+                                   indent, obj_var, field->name);
+                append_c_escaped(source, field->default_value);
+                sstr_append_cstr(source, "\");\n");
+                if (check_oom) {
+                    sstr_printf_append(source,
+                        "%sif (%s->%S == NULL) goto fail;\n",
+                        indent, obj_var, field->name);
+                }
+            } else {
+                sstr_printf_append(source, "%s%s->%S = NULL;\n",
+                                   indent, obj_var, field->name);
+            }
+            break;
+        case FIELD_TYPE_ENUM:
+            if (field->has_default) {
+                sstr_printf_append(source, "%s%s->%S = %S_%S;\n",
+                                   indent, obj_var, field->name,
+                                   field->type_name, field->default_value);
+            } else {
+                sstr_printf_append(source, "%s%s->%S = 0;\n",
+                                   indent, obj_var, field->name);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 // Get the C value type string for a map field's value.
 // For struct-like values, prepends "struct ".
 static void map_c_value_type(struct struct_field* field, sstr_t out) {
@@ -97,6 +229,9 @@ static void gen_code_struct_header(struct struct_container* st, sstr_t header) {
     sstr_append(header, st->name);
     sstr_append_cstr(header, " {\n");
     struct struct_field* field = st->fields;
+    if (field == NULL) {
+        sstr_append_cstr(header, "    int _dummy;\n");
+    }
     while (field) {
         // fields
         sstr_append_cstr(header, "    ");
@@ -282,6 +417,19 @@ static void gen_code_struct_header(struct struct_container* st, sstr_t header) {
     sstr_printf_append(header,
                        "/**\n"
                        " * @brief Convert (unmarshal) a json string to an "
+                       "object of struct %S with structured error output.\n"
+                       " * @param in the input json string.\n"
+                       " * @param obj the output struct object.\n"
+                       " * @param err optional error info filled on failure (may be NULL).\n"
+                       " */\n",
+                       st->name);
+    sstr_printf_append(header,
+                       "int json_unmarshal_%S_ex(sstr_t in, struct %S* obj, "
+                       "struct json_error* err);\n",
+                       st->name, st->name);
+    sstr_printf_append(header,
+                       "/**\n"
+                       " * @brief Convert (unmarshal) a json string to an "
                        "object array of struct %S.\n"
                        " * @param in the input json string.\n"
                        " * @param obj the output struct object.\n"
@@ -337,35 +485,47 @@ static void gen_code_struct_selective_unmarshal_header(
 static void gen_code_struct_unmarshal_struct(struct struct_container* st,
                                              sstr_t source) {
     sstr_printf_append(source,
-                       "int json_unmarshal_%S(sstr_t in, struct %S* obj) {\n",
+                       "int json_unmarshal_%S_ex(sstr_t in, struct %S* obj, "
+                       "struct json_error* err) {\n",
                        st->name, st->name);
     sstr_append_cstr(source,
+                     "    if (err != NULL) {\n"
+                     "        memset(err, 0, sizeof(*err));\n"
+                     "    }\n"
                      "    struct json_pos pos;\n"
                      "    pos.col = 0; pos.line = 0; pos.offset = 0;\n"
                      "    struct json_parse_param param;\n"
                      "    param.instance_ptr = obj;\n"
-                      "    param.field_name = \"\";\n"
-                      "    param.in_array = 0;\n"
-                      "    param.in_struct = 1;\n"
-                      "    param.depth = 0;\n"
-                      "    param.field_mask = NULL;\n"
-                      "    param.field_mask_word_count = 0;\n"
-                      "    param.nested_masks = NULL;\n"
-                      "    param.nested_mask_count = 0;\n");
+                     "    param.field_name = \"\";\n"
+                     "    param.in_array = 0;\n"
+                     "    param.in_struct = 1;\n"
+                     "    param.depth = 0;\n"
+                     "    param.field_mask = NULL;\n"
+                     "    param.field_mask_word_count = 0;\n"
+                     "    param.nested_masks = NULL;\n"
+                     "    param.nested_mask_count = 0;\n");
     sstr_printf_append(source, "    param.struct_name = \"%S\";\n", st->name);
     sstr_append_cstr(
         source,
         "    sstr_t txt = sstr_new();\n"
         "    int r = json_unmarshal_struct_internal(in, &pos, &param, txt);\n"
-        "    if (r < 0) {\n"
+        "    if (r == 0) {\n"
+        "        r = json_check_trailing_eof(in, &pos, txt);\n"
+        "    }\n"
+        "    if (r != 0) {\n"
+        "        json_fill_error(err, r, &pos, txt);\n"
         "#ifdef JSON_DEBUG\n"
         "        printf(\"ERROR: %s\", sstr_cstr(txt));\n"
-        "#endif\n");
-    sstr_append_cstr(source,
-                     "    }\n"
-                     "    sstr_free(txt);\n"
-                     "    return r;\n"
-                     "}\n\n");
+        "#endif\n"
+        "    }\n"
+        "    sstr_free(txt);\n"
+        "    return r;\n"
+        "}\n\n");
+    sstr_printf_append(source,
+                       "int json_unmarshal_%S(sstr_t in, struct %S* obj) {\n"
+                       "    return json_unmarshal_%S_ex(in, obj, NULL);\n"
+                       "}\n\n",
+                       st->name, st->name, st->name);
 }
 
 static void gen_code_struct_unmarshal_array_struct(struct struct_container* st,
@@ -375,27 +535,31 @@ static void gen_code_struct_unmarshal_array_struct(struct struct_container* st,
                        "obj, int *len) {\n",
                        st->name, st->name);
     sstr_append_cstr(source,
+                     "    *obj = NULL;\n"
                      "    *len = 0;\n"
                      "    sstr_t txt = sstr_new();\n"
                      "    struct json_pos pos;\n"
                      "    pos.col = 0; pos.line = 0; pos.offset = 0;\n"
                      "    struct json_parse_param ar_param;\n"
-                      "    ar_param.instance_ptr = obj;\n"
-                      "    ar_param.in_array = 1;\n"
-                      "    ar_param.in_struct = 0;\n"
-                      "    ar_param.depth = 0;\n"
-                      "    ar_param.field_mask = NULL;\n"
-                      "    ar_param.field_mask_word_count = 0;\n"
-                      "    ar_param.nested_masks = NULL;\n"
-                      "    ar_param.nested_mask_count = 0;\n");
+                     "    ar_param.instance_ptr = obj;\n"
+                     "    ar_param.in_array = 1;\n"
+                     "    ar_param.in_struct = 0;\n"
+                     "    ar_param.depth = 0;\n"
+                     "    ar_param.field_mask = NULL;\n"
+                     "    ar_param.field_mask_word_count = 0;\n"
+                     "    ar_param.nested_masks = NULL;\n"
+                     "    ar_param.nested_mask_count = 0;\n");
     sstr_printf_append(source, "    ar_param.struct_name = \"%S\";\n",
                        st->name);
     sstr_append_cstr(source,
                      "    ar_param.field_name=\"\";\n"
                      "    int r = json_unmarshal_array_internal(in, &pos, "
-                     "&ar_param, len, txt);\n");
+                     "&ar_param, len, txt);\n"
+                     "    if (r == 0) {\n"
+                     "        r = json_check_trailing_eof(in, &pos, txt);\n"
+                     "    }\n");
     sstr_printf_append(source,
-                       "    if (r < 0) {\n"
+                       "    if (r != 0) {\n"
                        "#ifdef JSON_DEBUG\n"
                        "        printf(\"ERROR: %%s\", sstr_cstr(txt));\n"
                        "#endif\n"
@@ -403,9 +567,9 @@ static void gen_code_struct_unmarshal_array_struct(struct struct_container* st,
                        "        for (i = 0; i < *len; ++i) {\n"
                        "            %S_clear(&(*obj)[i]);\n"
                        "        }\n"
-                       "    JGENC_FREE(*obj);\n"
-                       "    *obj = NULL;\n"
-                       "    *len = 0;\n"
+                       "        JGENC_FREE(*obj);\n"
+                       "        *obj = NULL;\n"
+                       "        *len = 0;\n"
                        "    }\n",
                        st->name);
 
@@ -446,7 +610,10 @@ static void gen_code_struct_unmarshal_selected_struct(
         source,
         "    sstr_t txt = sstr_new();\n"
         "    int r = json_unmarshal_struct_internal(in, &pos, &param, txt);\n"
-        "    if (r < 0) {\n"
+        "    if (r == 0) {\n"
+        "        r = json_check_trailing_eof(in, &pos, txt);\n"
+        "    }\n"
+        "    if (r != 0) {\n"
         "#ifdef JSON_DEBUG\n"
         "        printf(\"ERROR: %s\", sstr_cstr(txt));\n"
         "#endif\n");
@@ -489,7 +656,8 @@ static void gen_code_struct_unmarshal_selected_deep_struct(
     sstr_printf_append(
         source,
         "    if (field_mask == NULL || field_mask_word_count < "
-        "%S_FIELD_MASK_WORD_COUNT) {\n"
+        "%S_FIELD_MASK_WORD_COUNT ||\n"
+        "        (nested_mask_count > 0 && nested_masks == NULL)) {\n"
         "        return -1;\n"
         "    }\n",
         st->name);
@@ -511,7 +679,10 @@ static void gen_code_struct_unmarshal_selected_deep_struct(
         source,
         "    sstr_t txt = sstr_new();\n"
         "    int r = json_unmarshal_struct_internal(in, &pos, &param, txt);\n"
-        "    if (r < 0) {\n"
+        "    if (r == 0) {\n"
+        "        r = json_check_trailing_eof(in, &pos, txt);\n"
+        "    }\n"
+        "    if (r != 0) {\n"
         "#ifdef JSON_DEBUG\n"
         "        printf(\"ERROR: %s\", sstr_cstr(txt));\n"
         "#endif\n");
@@ -540,12 +711,12 @@ static const struct marshal_numeric_info marshal_numeric_table[FIELD_TYPE_MAX + 
     [FIELD_TYPE_SSTR]   = { NULL, NULL, 0 },
     [FIELD_TYPE_ENUM]   = { NULL, NULL, 0 },
     [FIELD_TYPE_STRUCT] = { NULL, NULL, 0 },
-    [FIELD_TYPE_BOOL]   = { "sstr_append_int_str",    "", 0 },
+    [FIELD_TYPE_BOOL]   = { NULL, NULL, 0 },
     [FIELD_TYPE_MAP]    = { NULL, NULL, 0 },
     [FIELD_TYPE_INT8]   = { "sstr_append_int_str",    "(int)",  0 },
     [FIELD_TYPE_INT16]  = { "sstr_append_int_str",    "(int)",  0 },
     [FIELD_TYPE_INT32]  = { "sstr_append_int_str",    "(int)",  0 },
-    [FIELD_TYPE_INT64]  = { "sstr_append_long_str",   "(long)", 0 },
+    [FIELD_TYPE_INT64]  = { "sstr_append_int64_str",  "",       0 },
     [FIELD_TYPE_UINT8]  = { "sstr_append_int_str",    "(int)",  0 },
     [FIELD_TYPE_UINT16] = { "sstr_append_int_str",    "(int)",  0 },
     [FIELD_TYPE_UINT32] = { "sstr_append_uint32_str", "",       0 },
@@ -584,6 +755,15 @@ static void gen_marshal_map_value(struct struct_field* field,
         return;
 
     switch (field->map_value_type) {
+        case FIELD_TYPE_BOOL:
+            sstr_printf_append(source,
+                "            if (%s) {\n"
+                "                sstr_append_of(out, \"true\", 4);\n"
+                "            } else {\n"
+                "                sstr_append_of(out, \"false\", 5);\n"
+                "            }\n",
+                expr);
+            break;
         case FIELD_TYPE_SSTR:
             sstr_printf_append(source,
                 "            sstr_append_of(out, \"\\\"\", 1);\n"
@@ -592,6 +772,7 @@ static void gen_marshal_map_value(struct struct_field* field,
                 expr);
             break;
         case FIELD_TYPE_STRUCT:
+        case FIELD_TYPE_ONEOF:
             sstr_printf_append(source,
                 "            json_marshal_indent_%S(&%s, indent, curindent, out);\n",
                 field->map_value_type_name, expr);
@@ -629,7 +810,19 @@ static void gen_code_struct_marshal_struct(struct struct_container* st,
                        "int curindent, sstr_t out) {\n",
                        st->name, st->name);
     sstr_append_cstr(source,
-                     "    char tmp_cstr[64];\n    (void)tmp_cstr;\n");
+                     "    if (indent < 0) indent = 0;\n"
+                     "    if (curindent < 0) curindent = 0;\n");
+    if (st->fields == NULL) {
+        sstr_append_cstr(source,
+                         "    (void)obj;\n"
+                         "    if (indent && sstr_length(out) && "
+                         "sstr_cstr(out)[sstr_length(out)-1] != ':') {\n"
+                         "        sstr_append_indent(out, curindent);\n"
+                         "    }\n"
+                         "    sstr_append_of(out, \"{}\", 2);\n"
+                         "    return 0;\n}\n\n");
+        return;
+    }
     if (has_optional) {
         sstr_append_cstr(source, "    int _first = 1;\n");
     }
@@ -659,32 +852,23 @@ static void gen_code_struct_marshal_struct(struct struct_container* st,
                 "    sstr_append_of_if(out, \"\\n\", 1, indent);\n");
             sstr_append_cstr(source,
                 "    sstr_append_indent(out, curindent);\n");
-            sstr_printf_append(source,
-                "    sstr_append_of(out, \"\\\"%S\\\":\", %d);\n",
-                JSON_KEY(field),
-                (int)(sstr_length(JSON_KEY(field)) + 3));
+            emit_json_key_append(source, "    ", JSON_KEY(field), 0);
         } else if (is_first_field) {
             /* First field of non-optional struct: indent + key. */
             sstr_append_cstr(source,
                 "    if (indent) { sstr_append_indent(out, curindent); }\n");
-            sstr_printf_append(source,
-                "    sstr_append_of(out, \"\\\"%S\\\":\", %d);\n",
-                JSON_KEY(field),
-                (int)(sstr_length(JSON_KEY(field)) + 3));
+            emit_json_key_append(source, "    ", JSON_KEY(field), 0);
         } else {
             /* Subsequent field: compact path merges comma + key into one
                append; pretty path emits comma, newline, indent, key. */
-            int key_len = (int)sstr_length(JSON_KEY(field)) + 3;
-            sstr_printf_append(source,
+            sstr_append_cstr(source,
                 "    if (indent) {\n"
                 "        sstr_append_of(out, \",\\n\", 2);\n"
-                "        sstr_append_indent(out, curindent);\n"
-                "        sstr_append_of(out, \"\\\"%S\\\":\", %d);\n"
-                "    } else {\n"
-                "        sstr_append_of(out, \",\\\"%S\\\":\", %d);\n"
-                "    }\n",
-                JSON_KEY(field), key_len,
-                JSON_KEY(field), key_len + 1);
+                "        sstr_append_indent(out, curindent);\n");
+            emit_json_key_append(source, "        ", JSON_KEY(field), 0);
+            sstr_append_cstr(source, "    } else {\n");
+            emit_json_key_append(source, "        ", JSON_KEY(field), 1);
+            sstr_append_cstr(source, "    }\n");
         }
         is_first_field = 0;
         // Nullable-only: wrap value in null check
@@ -779,17 +963,28 @@ static void gen_code_struct_marshal_struct(struct struct_container* st,
                     sstr_append_cstr(source, "    }\n");
                 }
             } else {
-                if (field->next != NULL) {
-                    sstr_append_cstr(source, "    sstr_append_of(out, \",\", 1);\n");
+                if (field->next == NULL) {
+                    sstr_append_cstr(
+                        source, "    sstr_append_of_if(out, \"\\n\", 1, indent);\n");
                 }
-                sstr_append_cstr(source,
-                    "    sstr_append_of_if(out, \"\\n\", 1, indent);\n");
             }
             continue;
         }
 
         if (field->is_array) {
-            if (field->type == FIELD_TYPE_ENUM) {
+            if (field->type == FIELD_TYPE_BOOL) {
+                if (field->array_size > 0) {
+                    sstr_printf_append(source,
+                        "    json_marshal_array_indent_bool(obj->%S, "
+                        "%d, indent, curindent, out);\n",
+                        field->name, field->array_size);
+                } else {
+                    sstr_printf_append(source,
+                        "    json_marshal_array_indent_bool(obj->%S, "
+                        "obj->%S_len, indent, curindent, out);\n",
+                        field->name, field->name);
+                }
+            } else if (field->type == FIELD_TYPE_ENUM) {
                 // enum arrays: marshal each element as a string
                 sstr_append_cstr(source,
                     "    {\n"
@@ -930,12 +1125,16 @@ static void gen_code_struct_marshal_struct(struct struct_container* st,
     }
     if (has_optional) {
         sstr_append_cstr(source,
-                         "    sstr_append_of_if(out, \"\\n\", 1, indent);\n");
+                         "    if (!_first) { sstr_append_of_if(out, \"\\n\", 1, indent); }\n");
     }
     sstr_append_cstr(source, "    curindent -= indent;\n");
-
+    if (has_optional) {
+        sstr_append_cstr(source,
+                         "    if (!_first) { sstr_append_indent(out, curindent); }\n");
+    } else {
+        sstr_append_cstr(source, "    sstr_append_indent(out, curindent);\n");
+    }
     sstr_append_cstr(source,
-                     "    sstr_append_indent(out, curindent);\n"
                      "    sstr_append_of(out, \"}\", 1);\n"
                      "    return 0;\n}\n\n");
 }
@@ -949,6 +1148,8 @@ static void gen_code_struct_marshal_array(struct struct_container* st,
 
     sstr_append_cstr(source,
                      "    int i;\n"
+                     "    if (indent < 0) indent = 0;\n"
+                     "    if (curindent < 0) curindent = 0;\n"
                      "    sstr_append_of(out, \"[\", 1);\n"
                      "    sstr_append_of_if(out, \"\\n\", 1, indent);\n"
                      "    curindent += indent;\n"
@@ -978,6 +1179,10 @@ static void gen_code_scalar_marshal_array(sstr_t source) {
 static void gen_code_struct_init(struct struct_container* st, sstr_t source) {
     sstr_printf_append(source, "int %S_init(struct %S*obj) {\n", st->name,
                        st->name);
+    if (st->fields == NULL) {
+        sstr_append_cstr(source, "    obj->_dummy = 0;\n    return 0;\n}\n\n");
+        return;
+    }
     struct struct_field* field = st->fields;
     for (; field; field = field->next) {
         if (field->is_optional || field->is_nullable) {
@@ -1019,55 +1224,11 @@ static void gen_code_struct_init(struct struct_container* st, sstr_t source) {
             sstr_printf_append(source, "    obj->%S_len = 0;\n", field->name);
             continue;
         }
-        switch (field->type) {
-            case FIELD_TYPE_INT:
-            case FIELD_TYPE_BOOL:
-            case FIELD_TYPE_LONG:
-            case FIELD_TYPE_INT8:
-            case FIELD_TYPE_INT16:
-            case FIELD_TYPE_INT32:
-            case FIELD_TYPE_INT64:
-            case FIELD_TYPE_UINT8:
-            case FIELD_TYPE_UINT16:
-            case FIELD_TYPE_UINT32:
-            case FIELD_TYPE_UINT64:
-                if (field->has_default) {
-                    sstr_printf_append(source, "    obj->%S = %S;\n", field->name, field->default_value);
-                } else {
-                    sstr_printf_append(source, "    obj->%S = 0;\n", field->name);
-                }
-                break;
-            case FIELD_TYPE_FLOAT:
-            case FIELD_TYPE_DOUBLE:
-                if (field->has_default) {
-                    sstr_printf_append(source, "    obj->%S = %S;\n", field->name, field->default_value);
-                } else {
-                    sstr_printf_append(source, "    obj->%S = 0.0;\n", field->name);
-                }
-                break;
-            case FIELD_TYPE_SSTR:
-                if (field->has_default) {
-                    sstr_printf_append(source, "    obj->%S = sstr(\"%S\");\n",
-                                       field->name, field->default_value);
-                } else {
-                    sstr_printf_append(source, "    obj->%S = NULL;\n",
-                                       field->name);
-                }
-                break;
-            case FIELD_TYPE_STRUCT:
-            case FIELD_TYPE_ONEOF:
-                sstr_printf_append(source, "    %S_init(&obj->%S);\n",
-                                   field->type_name, field->name);
-                break;
-            case FIELD_TYPE_ENUM:
-                if (field->has_default) {
-                    sstr_printf_append(source, "    obj->%S = %S_%S;\n",
-                                       field->name, field->type_name,
-                                       field->default_value);
-                } else {
-                    sstr_printf_append(source, "    obj->%S = 0;\n", field->name);
-                }
-                break;
+        if (field->type == FIELD_TYPE_STRUCT || field->type == FIELD_TYPE_ONEOF) {
+            sstr_printf_append(source, "    %S_init(&obj->%S);\n",
+                               field->type_name, field->name);
+        } else {
+            emit_field_default_assign(field, "obj", "    ", source, 0);
         }
     }
     sstr_append_cstr(source, "    return 0;\n}\n\n");
@@ -1107,6 +1268,10 @@ static void gen_clear_map_entries(struct struct_field* field, const char* expr,
 static void gen_code_struct_clear(struct struct_container* st, sstr_t source) {
     sstr_printf_append(source, "int %S_clear(struct %S*obj) {\n", st->name,
                        st->name);
+    if (st->fields == NULL) {
+        sstr_append_cstr(source, "    obj->_dummy = 0;\n    return 0;\n}\n\n");
+        return;
+    }
     int have_i = 0;
     struct struct_field* field = st->fields;
     for (; field; field = field->next) {
@@ -1514,8 +1679,15 @@ static void gen_code_struct_copy(struct struct_container* st, sstr_t source) {
             emit_copy_field_body(field, source, "        ");
             sstr_printf_append(source,
                 "        dest->has_%S = true;\n"
-                "    }\n",
+                "    }",
                 field->name);
+            if (field->has_default) {
+                sstr_append_cstr(source, " else {\n");
+                emit_field_default_assign(field, "dest", "        ", source, 1);
+                sstr_append_cstr(source, "    }\n");
+            } else {
+                sstr_append_cstr(source, "\n");
+            }
         } else {
             emit_copy_field_body(field, source, "    ");
         }
@@ -1624,7 +1796,7 @@ static void gen_oneof_header(struct oneof_container* oc, sstr_t header) {
 
 static void gen_oneof_tag_strings(struct oneof_container* oc, sstr_t source) {
     // Tag name strings (used as variant_names by the runtime)
-    sstr_printf_append(source, "static const char* %S_tag_strings[] = {", oc->name);
+    sstr_printf_append(source, "static const char* %S_tag_strings[] JGENC_UNUSED = {", oc->name);
     struct oneof_variant* v = oc->variants;
     int first = 1;
     while (v) {
@@ -1633,12 +1805,15 @@ static void gen_oneof_tag_strings(struct oneof_container* oc, sstr_t source) {
         first = 0;
         v = v->next;
     }
+    if (first) {
+        sstr_append_cstr(source, "NULL");
+    }
     sstr_append_cstr(source, "};\n");
-    sstr_printf_append(source, "static const int %S_tag_count = %d;\n",
+    sstr_printf_append(source, "static const int %S_tag_count JGENC_UNUSED = %d;\n",
                        oc->name, oc->count);
 
     // Variant struct name strings (used by runtime for dispatch)
-    sstr_printf_append(source, "static const char* %S_variant_structs[] = {", oc->name);
+    sstr_printf_append(source, "static const char* %S_variant_structs[] JGENC_UNUSED = {", oc->name);
     v = oc->variants;
     first = 1;
     while (v) {
@@ -1647,15 +1822,23 @@ static void gen_oneof_tag_strings(struct oneof_container* oc, sstr_t source) {
         first = 0;
         v = v->next;
     }
+    if (first) {
+        sstr_append_cstr(source, "NULL");
+    }
     sstr_append_cstr(source, "};\n\n");
 }
 
 static void gen_oneof_init(struct oneof_container* oc, sstr_t source) {
     sstr_printf_append(source,
         "void %S_init(struct %S* obj) {\n"
-        "    memset(obj, 0, sizeof(struct %S));\n"
-        "}\n\n",
+        "    memset(obj, 0, sizeof(struct %S));\n",
         oc->name, oc->name, oc->name);
+    if (oc->variants) {
+        sstr_printf_append(source,
+            "    %S_init(&obj->value.%S);\n",
+            oc->variants->struct_type_name, oc->variants->name);
+    }
+    sstr_append_cstr(source, "}\n\n");
 }
 
 static void gen_oneof_clear(struct oneof_container* oc, sstr_t source) {
@@ -1702,7 +1885,7 @@ static void gen_oneof_copy(struct oneof_container* oc, sstr_t source) {
     }
     sstr_append_cstr(source,
         "        default:\n"
-        "            break;\n"
+        "            goto fail;\n"
         "    }\n"
         "    return 0;\n"
         "fail:\n");
@@ -1735,47 +1918,61 @@ static void gen_oneof_marshal(struct oneof_container* oc, sstr_t source) {
         "int json_marshal_indent_%S(struct %S* obj, int indent, "
         "int curindent, sstr_t out) {\n",
         oc->name, oc->name);
-    sstr_append_cstr(source,
-        "    char tmp_cstr[64];\n    (void)tmp_cstr;\n"
+    sstr_printf_append(source,
+        "    if ((int)obj->tag < 0 || (int)obj->tag >= %S_tag_count) {\n"
+        "        return -1;\n"
+        "    }\n"
+        "    if (indent < 0) indent = 0;\n"
+        "    if (curindent < 0) curindent = 0;\n"
         "    if (indent && sstr_length(out) && "
         "sstr_cstr(out)[sstr_length(out)-1] != ':') {\n"
         "        sstr_append_indent(out, curindent);\n"
         "    }\n"
-        "    sstr_append_cstr(out, \"{\");\n"
+        "    sstr_append_of(out, \"{\", 1);\n"
         "    sstr_append_of_if(out, \"\\n\", 1, indent);\n"
-        "    curindent += indent;\n");
+        "    curindent += indent;\n",
+        oc->name);
 
     // Marshal tag field
     sstr_append_cstr(source, "    sstr_append_indent(out, curindent);\n");
+    emit_json_key_append(source, "    ", oc->tag_field, 0);
+    sstr_append_cstr(source, "    sstr_append_of(out, \"\\\"\", 1);\n");
     sstr_printf_append(source,
-        "    sstr_append_of(out, \"\\\"%S\\\":\", %d);\n",
-        oc->tag_field, (int)(sstr_length(oc->tag_field) + 3));
-    sstr_append_cstr(source,
-        "    sstr_append_of(out, \"\\\"\", 1);\n");
-    sstr_printf_append(source,
-        "    if ((int)obj->tag >= 0 && (int)obj->tag < %S_tag_count) {\n"
-        "        sstr_append_cstr(out, %S_tag_strings[(int)obj->tag]);\n"
-        "    }\n",
-        oc->name, oc->name);
-    sstr_append_cstr(source,
-        "    sstr_append_of(out, \"\\\"\", 1);\n");
+        "    sstr_append_cstr(out, %S_tag_strings[(int)obj->tag]);\n",
+        oc->name);
+    sstr_append_cstr(source, "    sstr_append_of(out, \"\\\"\", 1);\n");
 
-    // Marshal variant fields via temp buffer
-    sstr_append_cstr(source, "    switch (obj->tag) {\n");
+    // Marshal variant fields via temp buffer using parent indent level
+    sstr_append_cstr(source,
+        "    {\n"
+        "    int _vcur = curindent - indent;\n"
+        "    if (_vcur < 0) _vcur = 0;\n"
+        "    switch (obj->tag) {\n");
     struct oneof_variant* v = oc->variants;
     while (v) {
         sstr_printf_append(source,
             "        case %S_%S: {\n"
             "            sstr_t _tmp = sstr_new();\n"
-            "            json_marshal_indent_%S(&obj->value.%S, indent, curindent, _tmp);\n"
+            "            json_marshal_indent_%S(&obj->value.%S, indent, _vcur, _tmp);\n"
             "            if (sstr_length(_tmp) >= 2) {\n"
             "                const char* _s = sstr_cstr(_tmp);\n"
-            "                int _tlen = sstr_length(_tmp);\n"
-            "                int _start = 0, _end = _tlen - 1;\n"
+            "                size_t _tlen = sstr_length(_tmp);\n"
+            "                size_t _start = 0, _end = _tlen - 1;\n"
             "                while (_start < _tlen && _s[_start] != '{') _start++;\n"
             "                while (_end > _start && _s[_end] != '}') _end--;\n"
             "                _start++;\n"
-            "                if (_start < _end) {\n"
+            "                while (_end > _start && _s[_end - 1] == ' ') _end--;\n"
+            "                if (_end > _start && _s[_end - 1] == '\\n') _end--;\n"
+            "                int _has_content = 0;\n"
+            "                { size_t _ci;\n"
+            "                for (_ci = _start; _ci < _end; _ci++) {\n"
+            "                    char _cc = _s[_ci];\n"
+            "                    if (_cc != ' ' && _cc != '\\t' && _cc != '\\r' && _cc != '\\n') {\n"
+            "                        _has_content = 1;\n"
+            "                        break;\n"
+            "                    }\n"
+            "                } }\n"
+            "                if (_has_content) {\n"
             "                    sstr_append_of(out, \",\", 1);\n"
             "                    sstr_append_of(out, _s + _start, _end - _start);\n"
             "                }\n"
@@ -1787,7 +1984,7 @@ static void gen_oneof_marshal(struct oneof_container* oc, sstr_t source) {
             v->struct_type_name, v->name);
         v = v->next;
     }
-    sstr_append_cstr(source, "    }\n");
+    sstr_append_cstr(source, "    }\n    }\n");
 
     // Close
     sstr_append_cstr(source,
@@ -1801,8 +1998,8 @@ static void gen_oneof_marshal(struct oneof_container* oc, sstr_t source) {
 static void gen_oneof_unmarshal(struct oneof_container* oc, sstr_t source) {
     sstr_printf_append(source,
         "int json_unmarshal_%S(sstr_t in, struct %S* obj) {\n"
-        "    memset(obj, 0, sizeof(struct %S));\n"
-        "    obj->tag = -1;\n"
+        "    %S_clear(obj);\n"
+        "    int _matched = -1;\n"
         "    struct json_pos pos;\n"
         "    pos.col = 0; pos.line = 0; pos.offset = 0;\n"
         "    sstr_t txt = sstr_new();\n"
@@ -1813,15 +2010,23 @@ static void gen_oneof_unmarshal(struct oneof_container* oc, sstr_t source) {
     sstr_append_cstr(source,
         "    tk = json_next_token(in, &pos, txt);\n"
         "    if (tk != JSON_TOKEN_LEFT_BRACE) { sstr_free(txt); return -1; }\n"
+        "    int _expect_comma = 0;\n"
         "    while (1) {\n"
         "        tk = json_next_token(in, &pos, txt);\n"
-        "        if (tk == JSON_TOKEN_RIGHT_BRACE || tk == JSON_TOKEN_EOF) break;\n"
-        "        if (tk == JSON_TOKEN_COMMA) continue;\n"
-        "        if (tk != JSON_TOKEN_STRING) { sstr_free(txt); return -1; }\n");
-    sstr_printf_append(source,
-        "        int _is_tag = (strcmp(sstr_cstr(txt), \"%S\") == 0);\n",
-        oc->tag_field);
+        "        if (tk == JSON_TOKEN_RIGHT_BRACE) break;\n"
+        "        if (tk == JSON_TOKEN_EOF || tk == JSON_ERROR) { sstr_free(txt); return -1; }\n"
+        "        if (_expect_comma) {\n"
+        "            if (tk != JSON_TOKEN_COMMA) { sstr_free(txt); return -1; }\n"
+        "            tk = json_next_token(in, &pos, txt);\n"
+        "            if (tk == JSON_TOKEN_RIGHT_BRACE || tk == JSON_TOKEN_EOF || tk == JSON_ERROR) {\n"
+        "                sstr_free(txt); return -1;\n"
+        "            }\n"
+        "        }\n"
+        "        if (tk != JSON_TOKEN_STRING) { sstr_free(txt); return -1; }\n"
+        "        int _is_tag = (strcmp(sstr_cstr(txt), \"");
+    append_c_escaped(source, oc->tag_field);
     sstr_append_cstr(source,
+        "\") == 0);\n"
         "        tk = json_next_token(in, &pos, txt);\n"
         "        if (tk != JSON_TOKEN_COLON) { sstr_free(txt); return -1; }\n"
         "        if (_is_tag) {\n"
@@ -1831,40 +2036,38 @@ static void gen_oneof_unmarshal(struct oneof_container* oc, sstr_t source) {
         "            { int _i;\n"
         "            for (_i = 0; _i < %S_tag_count; _i++) {\n"
         "                if (strcmp(sstr_cstr(txt), %S_tag_strings[_i]) == 0) {\n"
-        "                    obj->tag = (enum %S_tag)_i;\n"
+        "                    _matched = _i;\n"
         "                    break;\n"
         "                }\n"
         "            } }\n"
         "            break;\n"
-        "        } else {\n",
-        oc->name, oc->name, oc->name);
-    // Skip the value using depth tracking
-    sstr_append_cstr(source,
-        "            tk = json_next_token(in, &pos, txt);\n"
-        "            if (tk == JSON_TOKEN_LEFT_BRACE || tk == JSON_TOKEN_LEFT_BRACKET) {\n"
-        "                int _depth = 1;\n"
-        "                int _open = tk;\n"
-        "                int _close = (tk == JSON_TOKEN_LEFT_BRACE) ? JSON_TOKEN_RIGHT_BRACE : JSON_TOKEN_RIGHT_BRACKET;\n"
-        "                while (_depth > 0) {\n"
-        "                    tk = json_next_token(in, &pos, txt);\n"
-        "                    if (tk == JSON_TOKEN_EOF) { sstr_free(txt); return -1; }\n"
-        "                    if (tk == _open) _depth++;\n"
-        "                    else if (tk == _close) _depth--;\n"
-        "                }\n"
+        "        } else {\n"
+        "            if (json_unmarshal_ignore_value(in, &pos, txt) != 0) {\n"
+        "                sstr_free(txt); return -1;\n"
         "            }\n"
+        "            _expect_comma = 1;\n"
         "        }\n"
         "    }\n"
-        "    sstr_free(txt);\n");
+        "    sstr_free(txt);\n"
+        "    if (_matched < 0) return -1;\n"
+        "    obj->tag = (enum %S_tag)_matched;\n",
+        oc->name, oc->name, oc->name);
 
-    // Phase 2: unmarshal variant struct
+    // Phase 2: init matched variant (applies defaults) then unmarshal
     sstr_append_cstr(source, "    switch (obj->tag) {\n");
     struct oneof_variant* v = oc->variants;
     while (v) {
         sstr_printf_append(source,
-            "        case %S_%S:\n"
-            "            return json_unmarshal_%S(in, (struct %S*)&obj->value.%S);\n",
+            "        case %S_%S: {\n"
+            "            %S_init(&obj->value.%S);\n"
+            "            int _r = json_unmarshal_%S(in, (struct %S*)&obj->value.%S);\n"
+            "            if (_r != 0) { %S_clear(obj); return _r; }\n"
+            "            return 0;\n"
+            "        }\n",
             oc->name, v->name,
-            v->struct_type_name, v->struct_type_name, v->name);
+            v->struct_type_name, v->name,
+            v->struct_type_name, v->struct_type_name, v->name,
+            oc->name);
         v = v->next;
     }
     sstr_append_cstr(source,
@@ -1878,55 +2081,69 @@ static void gen_oneof_unmarshal_array(struct oneof_container* oc, sstr_t source)
         "int json_unmarshal_array_%S(sstr_t in, struct %S** obj, int* len) {\n",
         oc->name, oc->name);
     sstr_append_cstr(source,
+        "    *len = 0;\n"
+        "    *obj = NULL;\n"
         "    struct json_pos pos;\n"
         "    pos.col = 0; pos.line = 0; pos.offset = 0;\n"
         "    sstr_t txt = sstr_new();\n"
         "    int tk;\n"
         "    tk = json_next_token(in, &pos, txt);\n"
         "    if (tk != JSON_TOKEN_LEFT_BRACKET) { sstr_free(txt); return -1; }\n"
-        "    *len = 0;\n"
-        "    *obj = NULL;\n"
         "    int _cap = 0;\n"
+        "    int _expect_comma = 0;\n"
         "    while (1) {\n"
         "        struct json_pos save = pos;\n"
         "        tk = json_next_token(in, &pos, txt);\n"
         "        if (tk == JSON_TOKEN_RIGHT_BRACKET) break;\n"
-        "        if (tk == JSON_TOKEN_COMMA) continue;\n"
+        "        if (tk == JSON_TOKEN_EOF || tk == JSON_ERROR) goto fail;\n"
+        "        if (_expect_comma) {\n"
+        "            if (tk != JSON_TOKEN_COMMA) goto fail;\n"
+        "            save = pos;\n"
+        "            tk = json_next_token(in, &pos, txt);\n"
+        "            if (tk != JSON_TOKEN_LEFT_BRACE) goto fail;\n"
+        "        } else {\n"
+        "            if (tk != JSON_TOKEN_LEFT_BRACE) goto fail;\n"
+        "        }\n"
         "        pos = save;\n"
+        "        long _elem_start = pos.offset;\n"
+        "        if (json_unmarshal_ignore_value(in, &pos, txt) != 0) goto fail;\n"
+        "        long _elem_end = pos.offset;\n"
         "        if (*len >= _cap) {\n"
         "            _cap = _cap ? _cap * 2 : 4;\n");
     sstr_printf_append(source,
-        "            *obj = (struct %S*)JGENC_REALLOC(*obj, sizeof(struct %S) * _cap);\n",
-        oc->name, oc->name);
+        "            struct %S* _new_obj = (struct %S*)JGENC_REALLOC(*obj, sizeof(struct %S) * (size_t)_cap);\n"
+        "            if (_new_obj == NULL) goto fail;\n"
+        "            *obj = _new_obj;\n",
+        oc->name, oc->name, oc->name);
     sstr_append_cstr(source,
-        "        }\n");
-    // Extract the element JSON substring
-    sstr_append_cstr(source,
-        "        int _elem_start = pos.offset;\n"
-        "        tk = json_next_token(in, &pos, txt);\n"
-        "        if (tk == JSON_TOKEN_LEFT_BRACE) {\n"
-        "            int _depth = 1;\n"
-        "            while (_depth > 0) {\n"
-        "                tk = json_next_token(in, &pos, txt);\n"
-        "                if (tk == JSON_TOKEN_EOF) { sstr_free(txt); return -1; }\n"
-        "                if (tk == JSON_TOKEN_LEFT_BRACE) _depth++;\n"
-        "                else if (tk == JSON_TOKEN_RIGHT_BRACE) _depth--;\n"
-        "            }\n"
-        "        } else { sstr_free(txt); return -1; }\n"
-        "        int _elem_end = pos.offset;\n"
-        "        sstr_t _elem = sstr_of(sstr_cstr(in) + _elem_start, _elem_end - _elem_start);\n");
+        "        }\n"
+        "        sstr_t _elem = sstr_of(sstr_cstr(in) + _elem_start, (size_t)(_elem_end - _elem_start));\n");
     sstr_printf_append(source,
-        "        %S_init(&(*obj)[*len]);\n"
+        "        memset(&(*obj)[*len], 0, sizeof(struct %S));\n"
         "        int _r = json_unmarshal_%S(_elem, &(*obj)[*len]);\n",
         oc->name, oc->name);
     sstr_append_cstr(source,
         "        sstr_free(_elem);\n"
-        "        if (_r != 0) { sstr_free(txt); return -1; }\n"
+        "        if (_r != 0) goto fail;\n"
         "        (*len)++;\n"
+        "        _expect_comma = 1;\n"
         "    }\n"
+        "    if (json_check_trailing_eof(in, &pos, txt) != 0) goto fail;\n"
         "    sstr_free(txt);\n"
         "    return 0;\n"
-        "}\n\n");
+        "fail:\n");
+    sstr_printf_append(source,
+        "    { int _k;\n"
+        "    for (_k = 0; _k < *len; _k++) {\n"
+        "        %S_clear(&(*obj)[_k]);\n"
+        "    } }\n"
+        "    JGENC_FREE(*obj);\n"
+        "    *obj = NULL;\n"
+        "    *len = 0;\n"
+        "    sstr_free(txt);\n"
+        "    return -1;\n"
+        "}\n\n",
+        oc->name);
 }
 
 static void gen_oneof_marshal_array(struct oneof_container* oc, sstr_t source) {
@@ -1936,6 +2153,8 @@ static void gen_oneof_marshal_array(struct oneof_container* oc, sstr_t source) {
         oc->name, oc->name);
     sstr_append_cstr(source,
         "    int i;\n"
+        "    if (indent < 0) indent = 0;\n"
+        "    if (curindent < 0) curindent = 0;\n"
         "    sstr_append_of(out, \"[\", 1);\n"
         "    sstr_append_of_if(out, \"\\n\", 1, indent);\n"
         "    curindent += indent;\n"
@@ -2049,6 +2268,15 @@ static void gen_hash_arr(sstr_t struct_name, sstr_t field_name,
     param->hash_arr[hash_i] = param->f_cnt++;
 }
 
+static void gen_struct_init_wrappers_fn(void* key, void* value, void* ptr) {
+    (void)key;
+    struct struct_container* st = (struct struct_container*)value;
+    sstr_t source = (sstr_t)ptr;
+    sstr_printf_append(source,
+        "static void _jgenc_init_%S(void* p) { %S_init((struct %S*)p); }\n",
+        st->name, st->name, st->name);
+}
+
 static void gen_fields_list_fn(void* key, void* value, void* ptr) {
     (void)key;
     struct struct_container* st = (struct struct_container*)value;
@@ -2059,13 +2287,15 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
 
     sstr_printf_append(param->source,
                        "    {0, sizeof(struct %S), %d, \"\", \"\", \"%S\", 0"
-                       ", NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1},\n",
-                       st->name, FIELD_TYPE_STRUCT, st->name);
+                       ", NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1, &_jgenc_init_%S},\n",
+                       st->name, FIELD_TYPE_STRUCT, st->name, st->name);
     sstr_t empty_s = sstr_new();
     gen_hash_arr(st->name, empty_s, param);
     sstr_free(empty_s);
 
     while (field) {
+        sstr_t esc_key = sstr_new();
+        append_c_escaped(esc_key, JSON_KEY(field));
         // field list
         if (field->type == FIELD_TYPE_MAP) {
             const char* sfx = map_suffix(field);
@@ -2073,6 +2303,7 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
             const char* enum_count_expr = "0";
             sstr_t es_buf = NULL;
             sstr_t ec_buf = NULL;
+            struct oneof_container* map_oc = NULL;
             if (field->map_value_type == FIELD_TYPE_ENUM) {
                 es_buf = sstr_dup(field->map_value_type_name);
                 sstr_append_cstr(es_buf, "_enum_strings");
@@ -2080,66 +2311,67 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
                 ec_buf = sstr_dup(field->map_value_type_name);
                 sstr_append_cstr(ec_buf, "_enum_count");
                 enum_count_expr = sstr_cstr(ec_buf);
-            }
-            if (field->is_array && field->array_size == 0) {
-                // array of maps: pointer field
-                sstr_printf_append(param->source,
-                    "    {offsetof(struct %S, %S), sizeof(struct json_map_%s), "
-                    "%d, \"%S\", \"%S\", \"%S\", 1, %s, %s, 0, %d, "
-                    "sizeof(struct json_map_entry_%s), "
-                    "(int)offsetof(struct json_map_entry_%s, value)",
-                    st->name, field->name, sfx,
-                    FIELD_TYPE_MAP, field->map_value_type_name,
-                    JSON_KEY(field), st->name,
-                    enum_strings_expr, enum_count_expr,
-                    field->map_value_type, sfx, sfx);
-                if (field->is_optional || field->is_nullable) {
-                    sstr_printf_append(
-                        param->source,
-                        ", %d, offsetof(struct %S, has_%S), NULL, NULL, 0, 0, %d},\n",
-                        field->is_nullable, st->name, field->name,
-                        field_index);
-                } else {
-                    sstr_printf_append(
-                        param->source,
-                        ", 0, -1, NULL, NULL, 0, 0, %d},\n", field_index);
+            } else if (field->map_value_type == FIELD_TYPE_ONEOF) {
+                void* oc_val = NULL;
+                if (param->oneof_map &&
+                    hash_map_find(param->oneof_map, field->map_value_type_name, &oc_val) == HASH_MAP_OK) {
+                    map_oc = (struct oneof_container*)oc_val;
                 }
-                gen_hash_arr(st->name, JSON_KEY(field), param);
+                es_buf = sstr_dup(field->map_value_type_name);
+                sstr_append_cstr(es_buf, "_tag_strings");
+                enum_strings_expr = sstr_cstr(es_buf);
+                ec_buf = sstr_dup(field->map_value_type_name);
+                sstr_append_cstr(ec_buf, "_tag_count");
+                enum_count_expr = sstr_cstr(ec_buf);
+            }
+            int map_is_arr = (field->is_array && field->array_size == 0) ? 1 : 0;
+            sstr_printf_append(param->source,
+                "    {offsetof(struct %S, %S), sizeof(struct json_map_%s), "
+                "%d, \"%S\", \"%S\", \"%S\", %d, %s, %s, 0, %d, "
+                "sizeof(struct json_map_entry_%s), "
+                "(int)offsetof(struct json_map_entry_%s, value)",
+                st->name, field->name, sfx,
+                FIELD_TYPE_MAP, field->map_value_type_name,
+                esc_key, st->name, map_is_arr,
+                enum_strings_expr, enum_count_expr,
+                field->map_value_type, sfx, sfx);
+            if (field->is_optional || field->is_nullable) {
+                sstr_printf_append(
+                    param->source,
+                    ", %d, offsetof(struct %S, has_%S)",
+                    field->is_nullable, st->name, field->name);
+            } else {
+                sstr_append_cstr(param->source, ", 0, -1");
+            }
+            if (map_oc) {
+                sstr_t esc_tag = sstr_new();
+                append_c_escaped(esc_tag, map_oc->tag_field);
+                sstr_printf_append(param->source,
+                    ", \"%S\", %S_variant_structs, "
+                    "(int)offsetof(struct %S, tag), "
+                    "(int)offsetof(struct %S, value), %d, NULL},\n",
+                    esc_tag, field->map_value_type_name,
+                    field->map_value_type_name, field->map_value_type_name,
+                    field_index);
+                sstr_free(esc_tag);
+            } else {
+                sstr_printf_append(
+                    param->source,
+                    ", NULL, NULL, 0, 0, %d, NULL},\n", field_index);
+            }
+            gen_hash_arr(st->name, JSON_KEY(field), param);
+            if (map_is_arr) {
                 // _len field
                 sstr_printf_append(param->source,
                     "    {offsetof(struct %S, %S_len), sizeof(int), "
                     "%d, \"int\", \"%S_len\", \"%S\", 0, NULL, 0, 0, 0, 0, 0, "
-                    "0, -1, NULL, NULL, 0, 0, -1},\n",
+                    "0, -1, NULL, NULL, 0, 0, -1, NULL},\n",
                     st->name, field->name, FIELD_TYPE_INT,
-                    JSON_KEY(field), st->name);
+                    esc_key, st->name);
                 sstr_t tmp = sstr_dup(JSON_KEY(field));
                 sstr_append_cstr(tmp, "_len");
                 gen_hash_arr(st->name, tmp, param);
                 sstr_free(tmp);
-            } else {
-                // scalar map field
-                sstr_printf_append(param->source,
-                    "    {offsetof(struct %S, %S), sizeof(struct json_map_%s), "
-                    "%d, \"%S\", \"%S\", \"%S\", 0, %s, %s, 0, %d, "
-                    "sizeof(struct json_map_entry_%s), "
-                    "(int)offsetof(struct json_map_entry_%s, value)",
-                    st->name, field->name, sfx,
-                    FIELD_TYPE_MAP, field->map_value_type_name,
-                    JSON_KEY(field), st->name,
-                    enum_strings_expr, enum_count_expr,
-                    field->map_value_type, sfx, sfx);
-                if (field->is_optional || field->is_nullable) {
-                    sstr_printf_append(
-                        param->source,
-                        ", %d, offsetof(struct %S, has_%S), NULL, NULL, 0, 0, %d},\n",
-                        field->is_nullable, st->name, field->name,
-                        field_index);
-                } else {
-                    sstr_printf_append(
-                        param->source,
-                        ", 0, -1, NULL, NULL, 0, 0, %d},\n", field_index);
-                }
-                gen_hash_arr(st->name, JSON_KEY(field), param);
             }
             if (es_buf) sstr_free(es_buf);
             if (ec_buf) sstr_free(ec_buf);
@@ -2149,17 +2381,17 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
                                "%S), %d, \"%S\", \"%S\", "
                                "\"%S\", %d, NULL, 0, %d, 0, 0, 0",
                                st->name, field->name, field->type_name,
-                               field->type, field->type_name, JSON_KEY(field),
+                               field->type, field->type_name, esc_key,
                                st->name, field->is_array, field->array_size);
             if (field->is_optional || field->is_nullable) {
                 sstr_printf_append(
                     param->source,
                     ", %d, offsetof(struct %S, has_%S), NULL, NULL, 0, 0, "
-                    "%d},\n",
+                    "%d, NULL},\n",
                     field->is_nullable, st->name, field->name, field_index);
             } else {
                 sstr_printf_append(param->source,
-                                   ", 0, -1, NULL, NULL, 0, 0, %d},\n",
+                                   ", 0, -1, NULL, NULL, 0, 0, %d, NULL},\n",
                                    field_index);
             }
             gen_hash_arr(st->name, JSON_KEY(field), param);
@@ -2176,7 +2408,7 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
                                "%S), %d, \"%S\", \"%S\", "
                                "\"%S\", %d, %S_tag_strings, %S_tag_count, %d, 0, 0, 0",
                                st->name, field->name, field->type_name,
-                               field->type, field->type_name, JSON_KEY(field),
+                               field->type, field->type_name, esc_key,
                                st->name, field->is_array,
                                field->type_name, field->type_name,
                                field->array_size);
@@ -2188,15 +2420,18 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
             }
             // oneof-specific fields
             if (oc) {
+                sstr_t esc_tag = sstr_new();
+                append_c_escaped(esc_tag, oc->tag_field);
                 sstr_printf_append(param->source,
                     ", \"%S\", %S_variant_structs"
                     ", (int)offsetof(struct %S, tag)"
-                    ", (int)offsetof(struct %S, value), %d},\n",
-                    oc->tag_field, field->type_name,
+                    ", (int)offsetof(struct %S, value), %d, NULL},\n",
+                    esc_tag, field->type_name,
                     field->type_name, field->type_name, field_index);
+                sstr_free(esc_tag);
             } else {
                 sstr_printf_append(param->source,
-                                   ", NULL, NULL, 0, 0, %d},\n", field_index);
+                                   ", NULL, NULL, 0, 0, %d, NULL},\n", field_index);
             }
             gen_hash_arr(st->name, JSON_KEY(field), param);
         } else if (field->type == FIELD_TYPE_ENUM) {
@@ -2205,18 +2440,18 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
                 "    {offsetof(struct %S, %S), sizeof(int), %d, \"%S\", \"%S\", "
                 "\"%S\", %d, %S_enum_strings, %S_enum_count, %d, 0, 0, 0",
                 st->name, field->name, field->type,
-                field->type_name, JSON_KEY(field),
+                field->type_name, esc_key,
                 st->name, field->is_array,
                 field->type_name, field->type_name, field->array_size);
             if (field->is_optional || field->is_nullable) {
                 sstr_printf_append(
                     param->source,
                     ", %d, offsetof(struct %S, has_%S), NULL, NULL, 0, 0, "
-                    "%d},\n",
+                    "%d, NULL},\n",
                     field->is_nullable, st->name, field->name, field_index);
             } else {
                 sstr_printf_append(param->source,
-                                   ", 0, -1, NULL, NULL, 0, 0, %d},\n",
+                                   ", 0, -1, NULL, NULL, 0, 0, %d, NULL},\n",
                                    field_index);
             }
             gen_hash_arr(st->name, JSON_KEY(field), param);
@@ -2226,17 +2461,17 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
                 "    {offsetof(struct %S, %S), sizeof(%S), %d, \"%S\", \"%S\", "
                 "\"%S\", %d, NULL, 0, %d, 0, 0, 0",
                 st->name, field->name, field->type_name, field->type,
-                field->type_name, JSON_KEY(field), st->name, field->is_array,
+                field->type_name, esc_key, st->name, field->is_array,
                 field->array_size);
             if (field->is_optional || field->is_nullable) {
                 sstr_printf_append(
                     param->source,
                     ", %d, offsetof(struct %S, has_%S), NULL, NULL, 0, 0, "
-                    "%d},\n",
+                    "%d, NULL},\n",
                     field->is_nullable, st->name, field->name, field_index);
             } else {
                 sstr_printf_append(param->source,
-                                   ", 0, -1, NULL, NULL, 0, 0, %d},\n",
+                                   ", 0, -1, NULL, NULL, 0, 0, %d, NULL},\n",
                                    field_index);
             }
             gen_hash_arr(st->name, JSON_KEY(field), param);
@@ -2245,15 +2480,16 @@ static void gen_fields_list_fn(void* key, void* value, void* ptr) {
             // dynamic array: generate _len field entry
             sstr_printf_append(param->source, "    {offsetof(struct %S, %S_len), sizeof(int), "
                                "%d, \"int\", \"%S_len\", "
-                               "\"%S\", %d, NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1},\n",
+                               "\"%S\", %d, NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1, NULL},\n",
                                st->name, field->name, FIELD_TYPE_INT,
-                               JSON_KEY(field), st->name, 0);
+                               esc_key, st->name, 0);
             sstr_t tmp = sstr_dup(JSON_KEY(field));
             sstr_append_cstr(tmp, "_len");
             gen_hash_arr(st->name, tmp, param);
             sstr_free(tmp);
         }
 
+        sstr_free(esc_key);
         field_index++;
         field = field->next;
     }
@@ -2268,6 +2504,9 @@ static void gen_enum_header_fn(void* key, void* value, void* ptr) {
     // Generate C enum type
     sstr_printf_append(header, "enum %S {\n", ec->name);
     struct enum_value* v = ec->values;
+    if (v == NULL) {
+        sstr_printf_append(header, "    %S__EMPTY = 0\n", ec->name);
+    }
     while (v) {
         if (v->is_deprecated) {
             sstr_printf_append(header,
@@ -2296,7 +2535,7 @@ static void gen_enum_string_fn(void* key, void* value, void* ptr) {
     struct enum_container* ec = (struct enum_container*)value;
     sstr_t source = (sstr_t)ptr;
 
-    sstr_printf_append(source, "static const char* %S_enum_strings[] = {",
+    sstr_printf_append(source, "static const char* %S_enum_strings[] JGENC_UNUSED = {",
                        ec->name);
     struct enum_value* v = ec->values;
     int first = 1;
@@ -2308,8 +2547,11 @@ static void gen_enum_string_fn(void* key, void* value, void* ptr) {
         first = 0;
         v = v->next;
     }
+    if (first) {
+        sstr_append_cstr(source, "NULL");
+    }
     sstr_append_cstr(source, "};\n");
-    sstr_printf_append(source, "static const int %S_enum_count = %d;\n\n",
+    sstr_printf_append(source, "static const int %S_enum_count JGENC_UNUSED = %d;\n\n",
                        ec->name, ec->count);
 }
 
@@ -2317,28 +2559,12 @@ static void gen_enum_strings(struct hash_map* enum_map, sstr_t source) {
     hash_map_for_each(enum_map, gen_enum_string_fn, source);
 }
 
-/*
-    generate hash map of struct like:
-
-    hash(structname, fieldname) --> index of json_field_offset_item
-                                      |
-                                -------
-                                |
-                                v
-    json_field_offset_item:  [] [index of item] [] [] [] []
-                                       |
-                                       -----
-                                           |
-                                           v
-    json_field_offset_item: [item] [item] [item] item
-                                          |:
-                                            {
-                                                offset, type_size ...
-                                            }
-*/
 static void gen_code_offset_map(struct hash_map* struct_map,
                                 struct hash_map* oneof_map,
                                 sstr_t source, sstr_t header) {
+    hash_map_for_each(struct_map, gen_struct_init_wrappers_fn, source);
+    sstr_append_cstr(source, "\n");
+
     int total_fields = 0;
     hash_map_for_each(struct_map, count_fields_fd, &total_fields);
     sstr_printf_append(source, "#define JSON_FIELD_OFFSET_ITEM_SIZE %d\n",
@@ -2365,6 +2591,7 @@ static void gen_code_offset_map(struct hash_map* struct_map,
                      "    int oneof_tag_offset;\n"
                      "    int oneof_value_offset;\n"
                      "    int field_index;\n"
+                     "    void (*init_fn)(void*);\n"
                      "};\n\n");
     sstr_printf_append(
         source,
@@ -2375,12 +2602,12 @@ static void gen_code_offset_map(struct hash_map* struct_map,
     param.header = header;
     param.source = source;
     param.oneof_map = oneof_map;
-    param.hash_size = total_fields * 2 + 1;
+    param.hash_size = (total_fields + struct_map->size) * 2 + 1;
     param.f_cnt = 0;
-    param.hash_arr = (int*)malloc(sizeof(int) * param.hash_size);
-    memset(param.hash_arr, -1, sizeof(int) * param.hash_size);
+    param.hash_arr = (int*)malloc(sizeof(int) * (size_t)param.hash_size);
+    memset(param.hash_arr, -1, sizeof(int) * (size_t)param.hash_size);
     hash_map_for_each(struct_map, gen_fields_list_fn, &param);
-    sstr_append_cstr(source, "    {0, 0, 0, NULL, NULL, NULL, 0, NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1}};\n");
+    sstr_append_cstr(source, "    {0, 0, 0, NULL, NULL, NULL, 0, NULL, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0, -1, NULL}};\n");
 
     sstr_printf_append(
         source, "int json_entry_hash_size = %d;\nint json_entry_hash[%d] = {",
@@ -2430,7 +2657,9 @@ static void do_each_struct_gen_code(void* key, void* value, void* ptr) {
                 return;
             }
         }
-        if (iter->type == FIELD_TYPE_MAP && iter->map_value_type == FIELD_TYPE_STRUCT) {
+        if (iter->type == FIELD_TYPE_MAP &&
+            (iter->map_value_type == FIELD_TYPE_STRUCT ||
+             iter->map_value_type == FIELD_TYPE_ONEOF)) {
             int dep_status = hash_map_find(dep_map, iter->map_value_type_name, &dv);
             if (dep_status != HASH_MAP_OK) {
                 return;
@@ -2466,8 +2695,6 @@ int gencode_head_guard_begin(sstr_t head) {
         "#ifndef JGENC_DEPRECATED\n"
         "  #if defined(__GNUC__) || defined(__clang__)\n"
         "    #define JGENC_DEPRECATED(msg) __attribute__((deprecated(msg)))\n"
-        "  #elif defined(_MSC_VER)\n"
-        "    #define JGENC_DEPRECATED(msg) __declspec(deprecated(msg))\n"
         "  #else\n"
         "    #define JGENC_DEPRECATED(msg)\n"
         "  #endif\n"
@@ -2479,6 +2706,18 @@ int gencode_head_guard_begin(sstr_t head) {
         "  #else\n"
         "    #define JGENC_DEPRECATED_ENUM(msg)\n"
         "  #endif\n"
+        "#endif\n\n");
+    sstr_append_cstr(
+        head,
+        "#ifndef JSON_GEN_C_ERROR_DEFINED\n"
+        "#define JSON_GEN_C_ERROR_DEFINED\n"
+        "struct json_error {\n"
+        "    int code;\n"
+        "    int line;\n"
+        "    int col;\n"
+        "    long offset;\n"
+        "    char message[256];\n"
+        "};\n"
         "#endif\n\n");
     sstr_append_cstr(
         head,
@@ -2529,6 +2768,8 @@ int gencode_head_guard_begin(sstr_t head) {
         " * @param out The output json string.\n"
         " */\n"
         "int json_marshal_array_indent_int(int* obj, int len, int indent, int "
+        "curindent, sstr_t out);\n"
+        "int json_marshal_array_indent_bool(int* obj, int len, int indent, int "
         "curindent, sstr_t out);\n"
         "/**\n"
         " * @brief Convert (marshal) array of longs to indented json string.\n"
@@ -2601,6 +2842,8 @@ int gencode_head_guard_begin(sstr_t head) {
         "indent, int curindent, sstr_t out);\n\n"
         "#define json_marshal_array_int(obj, len, out) "
         "json_marshal_array_indent_int(obj, len, 0, 0, out)\n"
+        "#define json_marshal_array_bool(obj, len, out) "
+        "json_marshal_array_indent_bool(obj, len, 0, 0, out)\n"
         "#define json_marshal_array_long(obj, len, out) "
         "json_marshal_array_indent_long(obj, len, 0, 0, out)\n"
         "#define json_marshal_array_float(obj, len, out) "
@@ -2699,7 +2942,7 @@ int gencode_head_guard_end(sstr_t head) {
 int gencode_source_begin(sstr_t source) {
     sstr_printf_append(source,
                        "#include \"%s\"\n\n#include <stdio.h>\n"
-                       "#include <malloc.h>\n#include <string.h>\n\n",
+                       "#include <stdlib.h>\n#include <string.h>\n\n",
                        OUTPUT_H_FILENAME);
 
     /* Suppress deprecation warnings inside the generated implementation.
@@ -2709,6 +2952,13 @@ int gencode_source_begin(sstr_t source) {
         "  #pragma GCC diagnostic ignored \"-Wdeprecated-declarations\"\n"
         "#elif defined(_MSC_VER)\n"
         "  #pragma warning(disable: 4996)\n"
+        "#endif\n\n"
+        "#ifndef JGENC_UNUSED\n"
+        "  #if defined(__GNUC__) || defined(__clang__)\n"
+        "    #define JGENC_UNUSED __attribute__((unused))\n"
+        "  #else\n"
+        "    #define JGENC_UNUSED\n"
+        "  #endif\n"
         "#endif\n\n");
 
     /* Emit allocator indirection macros early, so both gencode-emitted
@@ -2751,10 +3001,6 @@ int gencode_source_begin(sstr_t source) {
         "#endif\n\n");
 
     sstr_append_of(source, json_parse_h, (size_t)json_parse_h_len);
-    // Forward-declare json_next_token so oneof unmarshal code (generated
-    // before json_parse.c is appended) can call it.
-    sstr_append_cstr(source,
-        "static int json_next_token(sstr_t content, struct json_pos* pos, sstr_t txt);\n\n");
     gen_code_scalar_marshal_array(source);
     return 0;
 }

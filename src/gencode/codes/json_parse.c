@@ -1,5 +1,7 @@
 #include <assert.h>
 #include <ctype.h>
+#include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -8,16 +10,24 @@
 #include <string.h>
 
 #include "sstr.h"
-#include "utils/error_codes.h"
 
-/* Fast character classification lookup table (replaces locale-aware
-   isspace/isdigit in hot loops). Bit 0 = whitespace, Bit 1 = digit. */
+/* Self-contained status codes so generated json.gen.c compiles standalone
+   without any dependency on internal json-gen-c repository headers. */
+#ifndef JSON_GEN_SUCCESS
+#define JSON_GEN_SUCCESS 0
+#define JSON_GEN_ERROR_MEMORY (-2)
+#define JSON_GEN_ERROR_PARSE (-4)
+#define JSON_GEN_ERROR_NOT_FOUND (-8)
+#endif
+
+/* Fast character classification lookup table (RFC 8259 whitespace: SP, HT, LF, CR).
+   Bit 0 = whitespace, Bit 1 = digit. */
 static const unsigned char json_char_class_[256] = {
     /* 0x00-0x08 */ 0,0,0,0,0,0,0,0,0,
     /* 0x09 \t  */ 1,
     /* 0x0A \n  */ 1,
-    /* 0x0B \v  */ 1,
-    /* 0x0C \f  */ 1,
+    /* 0x0B \v  */ 0,
+    /* 0x0C \f  */ 0,
     /* 0x0D \r  */ 1,
     /* 0x0E-0x1F */ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     /* 0x20 ' ' */ 1,
@@ -94,12 +104,14 @@ void json_gen_c_set_alloc(void* (*malloc_fn)(size_t),
  * sstr_clear 4.1%).
  * --------------------------------------------------------------- */
 
-/* Inline sstr_cstr: return pointer to the raw char data. */
+/* Inline sstr_cstr: return pointer to the raw char data (handles SHORT, LONG, and REF). */
 #define SSTR_I_(s)  ((struct sstr_s*)(s))
 #define SSTR_CSTR_(s) \
     (SSTR_I_(s)->type == SSTR_TYPE_SHORT \
         ? SSTR_I_(s)->un.short_str \
-        : SSTR_I_(s)->un.long_str.data)
+        : (SSTR_I_(s)->type == SSTR_TYPE_LONG \
+            ? SSTR_I_(s)->un.long_str.data \
+            : SSTR_I_(s)->un.ref_str.data))
 
 /* Inline sstr_clear for the hot path (token buffer is always SHORT or LONG). */
 static inline void sstr_clear_fast_(sstr_t s) {
@@ -107,7 +119,7 @@ static inline void sstr_clear_fast_(sstr_t s) {
     if (ss->type == SSTR_TYPE_SHORT) {
         ss->length = 0;
         ss->un.short_str[0] = '\0';
-    } else if (ss->type == SSTR_TYPE_LONG) {
+    } else if (ss->type == SSTR_TYPE_LONG && ss->un.long_str.data != NULL) {
         /* Keep the allocated buffer; just reset length. */
         ss->length = 0;
         ss->un.long_str.data[0] = '\0';
@@ -116,8 +128,9 @@ static inline void sstr_clear_fast_(sstr_t s) {
     }
 }
 
-/* Inline sstr_append_of: fast path for SHORT string with capacity. */
+/* Inline sstr_append_of: fast path for SHORT/LONG strings with spare capacity. */
 static inline void sstr_append_of_fast_(sstr_t s, const void* data, size_t len) {
+    if (len == 0) return;
     struct sstr_s* ss = (struct sstr_s*)s;
     if (ss->type == SSTR_TYPE_SHORT && ss->length + len <= SHORT_STR_CAPACITY) {
         memcpy(ss->un.short_str + ss->length, data, len);
@@ -125,8 +138,8 @@ static inline void sstr_append_of_fast_(sstr_t s, const void* data, size_t len) 
         ss->un.short_str[ss->length] = '\0';
         return;
     }
-    if (ss->type == SSTR_TYPE_LONG &&
-        ss->un.long_str.capacity - ss->length > len) {
+    if (ss->type == SSTR_TYPE_LONG && ss->un.long_str.data != NULL &&
+        ss->un.long_str.capacity >= ss->length + len) {
         memcpy(ss->un.long_str.data + ss->length, data, len);
         ss->length += len;
         ss->un.long_str.data[ss->length] = '\0';
@@ -170,9 +183,13 @@ static unsigned int hash_s(const char* data, size_t n, unsigned int seed) {
     assert(n <= (size_t)UINT_MAX);
     unsigned int h = seed ^ ((unsigned int)n * m);
 
-    // Pick up four bytes at a time
+    // Pick up four bytes at a time (alignment- and endian-safe)
     while (data + 4 <= limit) {
-        unsigned int w = *(unsigned int*)(data);
+        unsigned int w =
+            ((unsigned int)(unsigned char)data[0]) |
+            ((unsigned int)(unsigned char)data[1] << 8) |
+            ((unsigned int)(unsigned char)data[2] << 16) |
+            ((unsigned int)(unsigned char)data[3] << 24);
         data += 4;
         h += w;
         h *= m;
@@ -217,13 +234,15 @@ static unsigned int hash_2s_prehash(unsigned int st_hash, const char* key2,
 // find the index of json_field_offset_item by structname and field name
 static struct json_field_offset_item* json_field_offset_item_find(
     const char* st, const char* field) {
-    unsigned int h = hash_2s_c(st, field) % json_entry_hash_size;
-    int id = json_entry_hash[h];
-    if (id < 0) {
+    if (json_entry_hash_size <= 0) {
         return NULL;
     }
-
-    do {
+    unsigned int h = hash_2s_c(st, field) % (unsigned int)json_entry_hash_size;
+    for (int probes = 0; probes < json_entry_hash_size; ++probes) {
+        int id = json_entry_hash[h];
+        if (id < 0) {
+            return NULL;
+        }
         struct json_field_offset_item* item = &json_field_offset_item[id];
         if (strcmp(st, item->struct_name) == 0 &&
             strcmp(field, item->field_name) == 0) {
@@ -233,43 +252,36 @@ static struct json_field_offset_item* json_field_offset_item_find(
         if ((int)h >= json_entry_hash_size) {
             h = 0;
         }
-        id = json_entry_hash[h];
-        if (id < 0) {
-            return NULL;
-        }
-    } while (1);
-
+    }
     return NULL;
 }
 
-/* Lookup using pre-hashed struct name, avoids recomputing struct_name hash on
-   every field.  field_len must equal strlen(field). */
+/* Lookup using pre-hashed struct name; accepts non-NUL-terminated key slice. */
 static struct json_field_offset_item* json_field_offset_item_find_ph(
     unsigned int st_hash, const char* st, const char* field,
     size_t field_len) {
-    unsigned int h =
-        hash_2s_prehash(st_hash, field, field_len) % json_entry_hash_size;
-    int id = json_entry_hash[h];
-    if (id < 0) {
+    if (json_entry_hash_size <= 0) {
         return NULL;
     }
-
-    do {
+    unsigned int h =
+        hash_2s_prehash(st_hash, field, field_len) %
+        (unsigned int)json_entry_hash_size;
+    for (int probes = 0; probes < json_entry_hash_size; ++probes) {
+        int id = json_entry_hash[h];
+        if (id < 0) {
+            return NULL;
+        }
         struct json_field_offset_item* item = &json_field_offset_item[id];
         if (strcmp(st, item->struct_name) == 0 &&
-            strcmp(field, item->field_name) == 0) {
+            strlen(item->field_name) == field_len &&
+            memcmp(item->field_name, field, field_len) == 0) {
             return item;
         }
         h++;
         if ((int)h >= json_entry_hash_size) {
             h = 0;
         }
-        id = json_entry_hash[h];
-        if (id < 0) {
-            return NULL;
-        }
-    } while (1);
-
+    }
     return NULL;
 }
 
@@ -322,31 +334,28 @@ static int json_next_token(sstr_t content, struct json_pos* pos, sstr_t txt) {
     return tk;
 }
 
-/* parse 4 digit hexadecimal number */
-static unsigned int parse_hex4(const unsigned char* const input) {
+/* parse 4 digit hexadecimal number, returning -1 on invalid hex digit */
+static int parse_hex4(const unsigned char* const input) {
     unsigned int h = 0;
     size_t i = 0;
 
     for (i = 0; i < 4; i++) {
-        /* parse digit */
         if ((input[i] >= '0') && (input[i] <= '9')) {
-            h += (unsigned int)input[i] - '0';
+            h += (unsigned int)(input[i] - '0');
         } else if ((input[i] >= 'A') && (input[i] <= 'F')) {
-            h += (unsigned int)10 + input[i] - 'A';
+            h += (unsigned int)(10 + input[i] - 'A');
         } else if ((input[i] >= 'a') && (input[i] <= 'f')) {
-            h += (unsigned int)10 + input[i] - 'a';
-        } else /* invalid */
-        {
-            return 0;
+            h += (unsigned int)(10 + input[i] - 'a');
+        } else {
+            return -1;
         }
 
         if (i < 3) {
-            /* shift left to make place for the next nibble */
             h = h << 4;
         }
     }
 
-    return h;
+    return (int)h;
 }
 
 // uXXXX [\uxxxx]
@@ -354,7 +363,7 @@ static int utf16_literal_to_utf8(sstr_t content, struct json_pos* pos,
                                  sstr_t txt) {
     char* data = SSTR_CSTR_(content);
     long i = pos->offset;
-    long len = sstr_length(content);
+    long len = (long)sstr_length(content);
     if (i + 5 >= len) {
         sstr_clear(txt);
         sstr_append_cstr(txt,
@@ -363,13 +372,19 @@ static int utf16_literal_to_utf8(sstr_t content, struct json_pos* pos,
         return JSON_ERROR;
     }
     i++;
-    unsigned int first_code = parse_hex4((const unsigned char*)&data[i]);
+    int first_raw = parse_hex4((const unsigned char*)&data[i]);
+    if (first_raw < 0) {
+        sstr_clear(txt);
+        sstr_append_cstr(txt, "invalid hex digit in \\uXXXX escape sequence");
+        return JSON_ERROR;
+    }
+    unsigned int first_code = (unsigned int)first_raw;
     unsigned int codepoint = 0;
     i += 4;
     pos->col += 5;
     pos->offset += 5;
     /* check that the code is valid */
-    if (((first_code >= 0xDC00) && (first_code <= 0xDFFF))) {
+    if ((first_code >= 0xDC00) && (first_code <= 0xDFFF)) {
         sstr_clear(txt);
         sstr_append_cstr(txt,
                          "expected escape UTF-16 sequence, but found invalid");
@@ -377,8 +392,6 @@ static int utf16_literal_to_utf8(sstr_t content, struct json_pos* pos,
     }
     // UTF16 surrogate pair
     if ((first_code >= 0xD800) && (first_code <= 0xDBFF)) {
-        unsigned int second_code;
-
         if (i + 6 >= len) {
             sstr_clear(txt);
             sstr_append_cstr(txt, "UTF16 surrogate pair expected, but EOF");
@@ -390,14 +403,14 @@ static int utf16_literal_to_utf8(sstr_t content, struct json_pos* pos,
                 txt, "UTF16 surrogate pair expected, but not found \\uXXXX");
             return JSON_ERROR;
         }
-        second_code = parse_hex4((const unsigned char*)&data[i + 2]);
-        /* check that the code is valid */
-        if ((second_code < 0xDC00) || (second_code > 0xDFFF)) {
+        int second_raw = parse_hex4((const unsigned char*)&data[i + 2]);
+        if (second_raw < 0 || second_raw < 0xDC00 || second_raw > 0xDFFF) {
             sstr_clear(txt);
             sstr_append_cstr(
                 txt, "expected escape UTF-16 second_code, but found invalid");
             return JSON_ERROR;
         }
+        unsigned int second_code = (unsigned int)second_raw;
         /* calculate the unicode codepoint from the surrogate pair */
         codepoint =
             0x10000 + (((first_code & 0x3FF) << 10) | (second_code & 0x3FF));
@@ -565,31 +578,46 @@ static int json_parse_string_token(sstr_t content, struct json_pos* pos,
                         return JSON_ERROR;
                     }
                     sstr_append(txt, tmp);
+                    sstr_free(tmp);
                     i = pos->offset;
                     break;
                 }
                 default: {
                     sstr_clear(txt);
                     sstr_t e =
-                        PERROR(pos, "unknown escape sequence '\\%s'", data[i]);
+                        PERROR(pos, "unknown escape sequence '\\%c'", data[i]);
                     sstr_append(txt, e);
                     sstr_free(e);
                     return JSON_ERROR;
                 }
             }
         } else {
-            int j = i;
+            long j = i;
             while (j < len && data[j] != '"' && data[j] != '\\') {
+                unsigned char ch = (unsigned char)data[j];
+                if (ch < 0x20 && ch != '\n' && ch != '\r' && ch != '\t') {
+                    sstr_clear(txt);
+                    sstr_t e = PERROR(pos, "unescaped control character 0x%02x in string",
+                                      (unsigned int)ch);
+                    sstr_append(txt, e);
+                    sstr_free(e);
+                    return JSON_ERROR;
+                }
+                if (ch == '\n') {
+                    pos->line++;
+                    pos->col = 0;
+                } else {
+                    pos->col++;
+                }
                 j++;
             }
-            sstr_append_of_fast_(txt, data + i, j - i);
-            pos->col += j - i;
+            sstr_append_of_fast_(txt, data + i, (size_t)(j - i));
             i = j;
         }
     }
-    if (data[i] != '\"') {
+    if (i >= len || data[i] != '\"') {
         sstr_clear(txt);
-        sstr_t e = PERROR(pos, "expected '\"', but got '%s'", data[i]);
+        sstr_t e = PERROR(pos, "unterminated JSON string");
         sstr_append(txt, e);
         sstr_free(e);
         return JSON_ERROR;
@@ -601,7 +629,7 @@ static int json_parse_string_token(sstr_t content, struct json_pos* pos,
 }
 
 static inline int json_skip_space_comments(sstr_t content, struct json_pos* pos) {
-    long len = sstr_length(content);
+    long len = (long)sstr_length(content);
     long i = pos->offset;
     char* data = SSTR_CSTR_(content);
 
@@ -611,12 +639,13 @@ static inline int json_skip_space_comments(sstr_t content, struct json_pos* pos)
         skiped = 0;
         // trim spaces
         while (i < len && JSON_IS_SPACE(data[i])) {
-            i++;
-            pos->col++;
-            if (data[i] == '\n') {  // new line
+            if (data[i] == '\n') {
                 pos->line++;
                 pos->col = 0;
+            } else {
+                pos->col++;
             }
+            i++;
             pos->offset = i;
             skiped = 1;
         }
@@ -626,8 +655,11 @@ static inline int json_skip_space_comments(sstr_t content, struct json_pos* pos)
             while (i < len && data[i] != '\n') {
                 i++;
             }
-            pos->col = 0;
-            pos->line++;
+            if (i < len && data[i] == '\n') {
+                i++;
+                pos->line++;
+                pos->col = 0;
+            }
             pos->offset = i;
             skiped = 1;
         }
@@ -635,16 +667,26 @@ static inline int json_skip_space_comments(sstr_t content, struct json_pos* pos)
         if (i + 1 < len && data[i] == '/' && data[i + 1] == '*') {
             i += 2;
             pos->col += 2;
-            while (i + 1 < len && data[i] != '*' && data[i + 1] != '/') {
-                i++;
-                pos->col++;
-                if (data[i] == '\n') {  // new line
+            int closed = 0;
+            while (i + 1 < len) {
+                if (data[i] == '*' && data[i + 1] == '/') {
+                    i += 2;
+                    pos->col += 2;
+                    closed = 1;
+                    break;
+                }
+                if (data[i] == '\n') {
                     pos->line++;
                     pos->col = 0;
+                } else {
+                    pos->col++;
                 }
+                i++;
             }
-            i += 2;
-            pos->col += 2;
+            if (!closed) {
+                pos->offset = len;
+                return -1;
+            }
             pos->offset = i;
             skiped = 1;
         }
@@ -653,32 +695,22 @@ static inline int json_skip_space_comments(sstr_t content, struct json_pos* pos)
     return 0;
 }
 
-/*
-JSON_TOKEN_STRING = "([^"] | \")*"
-JSON_TOKEN_INT = [0-9]+
-JSON_TOKEN_FLOAT = [0-9]*\.[0-9]+
-JSON_TOKEN_TRUE = true
-JSON_TOKEN_FALSE = false
-JSON_TOKEN_NULL = null
-JSON_TOKEN_COMMA = ,
-JSON_TOKEN_COLON = :
-JSON_TOKEN_LEFT_BRACE = {
-JSON_TOKEN_RIGHT_BRACE = }
-JSON_TOKEN_LEFT_BRACKET = [
-JSON_TOKEN_RIGHT_BRACKET = ]
-*/
-#include <stdio.h>
 static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt) {
-    long len = sstr_length(content);
+    long len = (long)sstr_length(content);
     long i = pos->offset;
     char* data = SSTR_CSTR_(content);
 
     sstr_clear_fast_(txt);
 
-    if (i >= len) {
+    if (data == NULL || i >= len) {
         return JSON_TOKEN_EOF;
     }
-    json_skip_space_comments(content, pos);
+    if (json_skip_space_comments(content, pos) < 0) {
+        sstr_t e = PERROR(pos, "unterminated block comment");
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
+    }
     i = pos->offset;
     if (i >= len) {
         return JSON_TOKEN_EOF;
@@ -702,14 +734,33 @@ static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt) {
         default:  // int, float, bool, null
             break;
     }
-    // parse number
+    // parse RFC 8259 JSON number
     int tk = JSON_TOKEN_INT;
     sstr_clear_fast_(txt);
-    int start_pos = i;
-    if (JSON_IS_DIGIT(ch) || ch == '-' || ch == '.') {
-        if (ch != '.') {
+    long start_pos = i;
+    if (JSON_IS_DIGIT(ch) || ch == '-') {
+        if (ch == '-') {
             i++;
             pos->col++;
+            if (i >= len || !JSON_IS_DIGIT(data[i])) {
+                pos->offset = i;
+                sstr_t e = PERROR(pos, "invalid number: missing digits after '-'");
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
+        }
+        if (data[i] == '0') {
+            i++;
+            pos->col++;
+            if (i < len && JSON_IS_DIGIT(data[i])) {
+                pos->offset = i;
+                sstr_t e = PERROR(pos, "invalid number: leading zero not allowed");
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
+        } else {
             while (i < len && JSON_IS_DIGIT(data[i])) {
                 i++;
                 pos->col++;
@@ -719,6 +770,13 @@ static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt) {
             tk = JSON_TOKEN_FLOAT;
             i++;
             pos->col++;
+            if (i >= len || !JSON_IS_DIGIT(data[i])) {
+                pos->offset = i;
+                sstr_t e = PERROR(pos, "invalid number: missing fractional digits after '.'");
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
             while (i < len && JSON_IS_DIGIT(data[i])) {
                 i++;
                 pos->col++;
@@ -733,12 +791,19 @@ static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt) {
                 i++;
                 pos->col++;
             }
+            if (i >= len || !JSON_IS_DIGIT(data[i])) {
+                pos->offset = i;
+                sstr_t e = PERROR(pos, "invalid number: missing exponent digits");
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
             while (i < len && JSON_IS_DIGIT(data[i])) {
                 i++;
                 pos->col++;
             }
         }
-        sstr_append_of_fast_(txt, data + start_pos, i - start_pos);
+        sstr_append_of_fast_(txt, data + start_pos, (size_t)(i - start_pos));
         pos->offset = i;
         return tk;
     }
@@ -768,18 +833,64 @@ static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt) {
         sstr_append_of_fast_(txt, "null", 4);
         return JSON_TOKEN_NULL;
     }
-    // Unknown identifier — scan and report error
-    while (i < len && isalpha(data[i])) {
+    // Unknown token — always advance at least 1 byte to avoid stalling
+    if (isalpha((unsigned char)data[i])) {
+        while (i < len && isalpha((unsigned char)data[i])) {
+            i++;
+            pos->col++;
+        }
+    } else {
         i++;
         pos->col++;
     }
-    sstr_append_of_fast_(txt, data + keyword_start, i - keyword_start);
+    sstr_append_of_fast_(txt, data + keyword_start, (size_t)(i - keyword_start));
     pos->offset = i;
 
-    sstr_t e = PERROR(pos, "unexpected identify %s", SSTR_CSTR_(txt));
+    sstr_t e = PERROR(pos, "unexpected token '%s'", SSTR_CSTR_(txt));
+    sstr_clear(txt);
     sstr_append(txt, e);
     sstr_free(e);
     return JSON_ERROR;
+}
+
+static int json_check_trailing_eof(sstr_t content, struct json_pos* pos,
+                                   sstr_t txt) {
+    if (json_skip_space_comments(content, pos) < 0) {
+        sstr_t e = PERROR(pos, "unterminated block comment");
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
+    }
+    if (pos->offset < (long)sstr_length(content)) {
+        sstr_t e = PERROR(pos, "unexpected trailing data after JSON value");
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
+    }
+    return 0;
+}
+
+static void json_fill_error(struct json_error* err, int code,
+                            const struct json_pos* pos, sstr_t txt) {
+    if (err == NULL) return;
+    err->code = code;
+    err->line = pos ? pos->line + 1 : 0;
+    err->col = pos ? pos->col + 1 : 0;
+    err->offset = pos ? pos->offset : 0;
+    if (code == 0) {
+        err->message[0] = '\0';
+        return;
+    }
+    if (txt != NULL && sstr_length(txt) > 0) {
+        size_t n = sstr_length(txt);
+        if (n >= sizeof(err->message)) n = sizeof(err->message) - 1;
+        memcpy(err->message, SSTR_CSTR_(txt), n);
+        err->message[n] = '\0';
+    } else {
+        snprintf(err->message, sizeof(err->message), "JSON parse error");
+    }
 }
 
 // parse integer, set integer value to *val, put error string to txt.
@@ -798,15 +909,19 @@ static int json_unmarshal_scalar_##TYPE(sstr_t content, struct json_pos* pos,  \
     } else if (tk != JSON_TOKEN_INT) {                                         \
         sstr_t e = PERROR(pos, "expected integer but got '%s'",                \
                           ptoken(tk, txt));                                     \
+        sstr_clear(txt);                                                       \
         sstr_append(txt, e);                                                   \
         sstr_free(e);                                                          \
-        return tk;                                                             \
+        return JSON_ERROR;                                                     \
     } else {                                                                   \
-        char* endptr;                                                          \
+        char* endptr = NULL;                                                   \
+        errno = 0;                                                             \
         CONV_TYPE temp_val = CONV_FN(SSTR_CSTR_(txt), &endptr, 10);           \
-        if (*endptr != '\0' || temp_val > (MAX_VAL) || temp_val < (MIN_VAL)) { \
+        if (errno == ERANGE || endptr == NULL || *endptr != '\0' ||            \
+            temp_val > (MAX_VAL) || temp_val < (MIN_VAL)) {                    \
             sstr_t e = PERROR(pos, #TYPE " value out of range: '%s'",          \
                               SSTR_CSTR_(txt));                                \
+            sstr_clear(txt);                                                   \
             sstr_append(txt, e);                                               \
             sstr_free(e);                                                      \
             return JSON_ERROR;                                                 \
@@ -826,22 +941,26 @@ DEFINE_UNMARSHAL_SCALAR_SIGNED(int64_t, long long, strtoll, INT64_MIN, INT64_MAX
 // ============================================================
 // Floating-point unmarshal macro
 // ============================================================
-#define DEFINE_UNMARSHAL_SCALAR_FLOAT(TYPE, CONV_FN)                           \
+#define DEFINE_UNMARSHAL_SCALAR_FLOAT(TYPE, CONV_FN, MAX_VAL)                  \
 static int json_unmarshal_scalar_##TYPE(sstr_t content, struct json_pos* pos,  \
                                         TYPE* val, sstr_t txt) {              \
     int tk = json_next_token(content, pos, txt);                               \
     if (tk != JSON_TOKEN_FLOAT && tk != JSON_TOKEN_INT) {                      \
         sstr_t e = PERROR(pos, "expected floating number but got '%s'",        \
                           ptoken(tk, txt));                                     \
+        sstr_clear(txt);                                                       \
         sstr_append(txt, e);                                                   \
         sstr_free(e);                                                          \
-        return tk;                                                             \
+        return JSON_ERROR;                                                     \
     } else {                                                                   \
-        char* endptr;                                                          \
+        char* endptr = NULL;                                                   \
+        errno = 0;                                                             \
         TYPE temp_val = CONV_FN(SSTR_CSTR_(txt), &endptr);                    \
-        if (*endptr != '\0') {                                                 \
-            sstr_t e = PERROR(pos, #TYPE " format invalid: '%s'",              \
+        if (!(temp_val >= -(MAX_VAL) && temp_val <= (MAX_VAL)) ||              \
+            endptr == NULL || *endptr != '\0') {                               \
+            sstr_t e = PERROR(pos, #TYPE " format or range invalid: '%s'",     \
                               SSTR_CSTR_(txt));                                \
+            sstr_clear(txt);                                                   \
             sstr_append(txt, e);                                               \
             sstr_free(e);                                                      \
             return JSON_ERROR;                                                 \
@@ -851,23 +970,92 @@ static int json_unmarshal_scalar_##TYPE(sstr_t content, struct json_pos* pos,  \
     return 0;                                                                  \
 }
 
-DEFINE_UNMARSHAL_SCALAR_FLOAT(float, strtof)
-DEFINE_UNMARSHAL_SCALAR_FLOAT(double, strtod)
+DEFINE_UNMARSHAL_SCALAR_FLOAT(float, strtof, FLT_MAX)
+DEFINE_UNMARSHAL_SCALAR_FLOAT(double, strtod, DBL_MAX)
+
+/* Zero-copy fast path for plain JSON strings with no backslash escapes or
+ * control characters (< 0x20). Leaves *pos unchanged and returns 0 on anything
+ * requiring the full lexer (comments, escapes, null, syntax errors). */
+static inline int json_read_unescaped_string_slice(sstr_t content,
+                                                   struct json_pos* pos,
+                                                   const char** out_ptr,
+                                                   size_t* out_len) {
+    const char* data = SSTR_CSTR_(content);
+    long len = (long)sstr_length(content);
+    long i = pos->offset;
+    int line = pos->line;
+    int col = pos->col;
+    while (i < len && JSON_IS_SPACE(data[i])) {
+        if (data[i] == '\n') {
+            line++;
+            col = 0;
+        } else {
+            col++;
+        }
+        i++;
+    }
+    if (i >= len || data[i] != '"') {
+        return 0;
+    }
+    long start = i + 1;
+    long j = start;
+    while (j < len) {
+        unsigned char ch = (unsigned char)data[j];
+        if (ch == '"') {
+            pos->offset = j + 1;
+            pos->line = line;
+            pos->col = col + (int)(j + 1 - i);
+            *out_ptr = data + start;
+            *out_len = (size_t)(j - start);
+            return 1;
+        }
+        if (ch == '\\' || ch < 0x20) {
+            return 0;
+        }
+        j++;
+    }
+    return 0;
+}
 
 // parse string value, create an sstr_t instance and set it to *val, put error
 // string to txt if error occur.
 static int json_unmarshal_scalar_sstr_t(sstr_t content, struct json_pos* pos,
                                         sstr_t* val, sstr_t txt) {
+    const char* sp = NULL;
+    size_t slen = 0;
+    if (json_read_unescaped_string_slice(content, pos, &sp, &slen)) {
+        sstr_t dup = sstr_of(sp, slen);
+        if (dup == NULL) {
+            return JSON_GEN_ERROR_MEMORY;
+        }
+        if (*val != NULL) {
+            sstr_free(*val);
+        }
+        *val = dup;
+        return 0;
+    }
     int tk = json_next_token(content, pos, txt);
     if (tk == JSON_TOKEN_NULL) {
+        if (*val != NULL) {
+            sstr_free(*val);
+            *val = NULL;
+        }
         return 0;
     } else if (tk != JSON_TOKEN_STRING) {
         sstr_t e = PERROR(pos, "expected string but got '%s'", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return tk;
+        return JSON_ERROR;
     } else {
-        *val = sstr_dup(txt);
+        sstr_t dup = sstr_dup(txt);
+        if (dup == NULL) {
+            return JSON_GEN_ERROR_MEMORY;
+        }
+        if (*val != NULL) {
+            sstr_free(*val);
+        }
+        *val = dup;
     }
     return 0;
 }
@@ -880,21 +1068,27 @@ static int json_unmarshal_scalar_enum(sstr_t content, struct json_pos* pos,
     int tk = json_next_token(content, pos, txt);
     if (tk == JSON_TOKEN_STRING) {
         const char* s = SSTR_CSTR_(txt);
+        size_t slen = sstr_length(txt);
         for (int i = 0; i < enum_count; i++) {
-            if (strcmp(s, enum_strings[i]) == 0) {
+            if (strlen(enum_strings[i]) == slen &&
+                memcmp(s, enum_strings[i], slen) == 0) {
                 *val = i;
                 return 0;
             }
         }
         sstr_t e = PERROR(pos, "unknown enum value '%s'", s);
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
     } else if (tk == JSON_TOKEN_INT) {
-        char* endptr;
+        char* endptr = NULL;
+        errno = 0;
         long temp_val = strtol(SSTR_CSTR_(txt), &endptr, 10);
-        if (*endptr != '\0' || temp_val > INT_MAX || temp_val < INT_MIN) {
+        if (errno == ERANGE || endptr == NULL || *endptr != '\0' ||
+            temp_val > INT_MAX || temp_val < INT_MIN) {
             sstr_t e = PERROR(pos, "enum integer value out of range: '%s'", SSTR_CSTR_(txt));
+            sstr_clear(txt);
             sstr_append(txt, e);
             sstr_free(e);
             return JSON_ERROR;
@@ -903,9 +1097,10 @@ static int json_unmarshal_scalar_enum(sstr_t content, struct json_pos* pos,
         return 0;
     } else {
         sstr_t e = PERROR(pos, "expected string or integer for enum but got '%s'", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return tk;
+        return JSON_ERROR;
     }
 }
 
@@ -923,24 +1118,29 @@ static int json_unmarshal_scalar_##TYPE(sstr_t content, struct json_pos* pos,  \
     } else if (tk != JSON_TOKEN_INT) {                                         \
         sstr_t e = PERROR(pos, "expected integer but got '%s'",                \
                           ptoken(tk, txt));                                     \
+        sstr_clear(txt);                                                       \
         sstr_append(txt, e);                                                   \
         sstr_free(e);                                                          \
-        return tk;                                                             \
+        return JSON_ERROR;                                                     \
     } else {                                                                   \
         const char* s = SSTR_CSTR_(txt);                                      \
         while (*s == ' ') s++;                                                 \
         if (*s == '-') {                                                       \
             sstr_t e = PERROR(pos, #TYPE " cannot be negative: '%s'",          \
                               SSTR_CSTR_(txt));                                \
+            sstr_clear(txt);                                                   \
             sstr_append(txt, e);                                               \
             sstr_free(e);                                                      \
             return JSON_ERROR;                                                 \
         }                                                                      \
-        char* endptr;                                                          \
+        char* endptr = NULL;                                                   \
+        errno = 0;                                                             \
         CONV_TYPE temp_val = CONV_FN(SSTR_CSTR_(txt), &endptr, 10);           \
-        if (*endptr != '\0' || temp_val > (MAX_VAL)) {                         \
+        if (errno == ERANGE || endptr == NULL || *endptr != '\0' ||            \
+            temp_val > (MAX_VAL)) {                                            \
             sstr_t e = PERROR(pos, #TYPE " value out of range: '%s'",          \
                               SSTR_CSTR_(txt));                                \
+            sstr_clear(txt);                                                   \
             sstr_append(txt, e);                                               \
             sstr_free(e);                                                      \
             return JSON_ERROR;                                                 \
@@ -954,6 +1154,23 @@ DEFINE_UNMARSHAL_SCALAR_UNSIGNED(uint8_t, unsigned long, strtoul, UINT8_MAX)
 DEFINE_UNMARSHAL_SCALAR_UNSIGNED(uint16_t, unsigned long, strtoul, UINT16_MAX)
 DEFINE_UNMARSHAL_SCALAR_UNSIGNED(uint32_t, unsigned long, strtoul, UINT32_MAX)
 DEFINE_UNMARSHAL_SCALAR_UNSIGNED(uint64_t, unsigned long long, strtoull, UINT64_MAX)
+
+// Peek if the next non-whitespace/comment char is ']'. If so, consume it and return 1.
+static inline int json_try_consume_rbracket(sstr_t content,
+                                            struct json_pos* pos) {
+    struct json_pos peek = *pos;
+    if (json_skip_space_comments(content, &peek) < 0) {
+        return -1;
+    }
+    if (peek.offset < (long)sstr_length(content) &&
+        SSTR_CSTR_(content)[peek.offset] == ']') {
+        peek.offset++;
+        peek.col++;
+        *pos = peek;
+        return 1;
+    }
+    return 0;
+}
 
 // unmarshal array of enum values
 static int json_unmarshal_array_internal_enum(sstr_t content,
@@ -970,75 +1187,281 @@ static int json_unmarshal_array_internal_enum(sstr_t content,
     }
     if (tk != JSON_TOKEN_LEFT_BRACKET) {
         sstr_t e = PERROR(pos, "expected '[' but got '%s'", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
+    }
+    int empty = json_try_consume_rbracket(content, pos);
+    if (empty < 0) return JSON_ERROR;
+    if (empty == 1) {
+        *ptr = NULL;
+        *ptrlen = 0;
+        return 0;
     }
     int cap = 4;
     int len = 0;
-    int* arr = (int*)JGENC_MALLOC(sizeof(int) * cap);
-    if (arr == NULL) return -1;
+    int* arr = (int*)JGENC_MALLOC(sizeof(int) * (size_t)cap);
+    if (arr == NULL) return JSON_GEN_ERROR_MEMORY;
     while (1) {
-        // peek for ']' or value
-        struct json_pos saved = *pos;
-        sstr_t temp = sstr_new();
-        tk = json_next_token(content, pos, temp);
-        sstr_free(temp);
-        if (tk == JSON_TOKEN_RIGHT_BRACKET) {
-            break;
-        }
-        if (tk == JSON_TOKEN_COMMA) {
-            continue;
-        }
-        // restore position to re-read the token in scalar_enum
-        *pos = saved;
         if (len >= cap) {
             cap *= 2;
-            int* new_arr = (int*)JGENC_REALLOC(arr, sizeof(int) * cap);
-            if (new_arr == NULL) { JGENC_FREE(arr); return -1; }
+            int* new_arr = (int*)JGENC_REALLOC(arr, sizeof(int) * (size_t)cap);
+            if (new_arr == NULL) {
+                JGENC_FREE(arr);
+                return JSON_GEN_ERROR_MEMORY;
+            }
             arr = new_arr;
         }
-        int r = json_unmarshal_scalar_enum(content, pos, &arr[len], enum_strings, enum_count, txt);
+        int r = json_unmarshal_scalar_enum(content, pos, &arr[len],
+                                           enum_strings, enum_count, txt);
         if (r != 0) {
             JGENC_FREE(arr);
             return r;
         }
         len++;
+        int sep = json_next_token(content, pos, txt);
+        if (sep == JSON_TOKEN_RIGHT_BRACKET) {
+            break;
+        }
+        if (sep == JSON_TOKEN_COMMA) {
+            continue;
+        }
+        JGENC_FREE(arr);
+        sstr_t e = PERROR(pos, "expected ',' or ']' in enum array");
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
     }
     *ptr = arr;
     *ptrlen = len;
     return 0;
 }
 
-// ignore value, just skip it.
-// call this function if parse a keyname that does not exists
-// in field list of a struct.
+/* Zero-copy raw-byte JSON value skipper.
+ * Scans strings, numbers, literals, objects, and arrays directly in `content`
+ * without copying any bytes into `txt` or making heap allocations.
+ * Enforces JSON_MAX_DEPTH and validates matching braces/brackets & escapes. */
+static int json_skip_string_raw(const char* data, long len,
+                                struct json_pos* pos) {
+    long i = pos->offset;
+    int line = pos->line;
+    int col = pos->col;
+    if (i >= len || data[i] != '"') return -1;
+    i++;
+    col++;
+    while (i < len) {
+        unsigned char c = (unsigned char)data[i];
+        if (c == '"') {
+            pos->offset = i + 1;
+            pos->line = line;
+            pos->col = col + 1;
+            return 0;
+        }
+        if (c == '\\') {
+            if (i + 1 >= len) return -1;
+            unsigned char esc = (unsigned char)data[i + 1];
+            if (esc == 'u') {
+                if (i + 5 >= len) return -1;
+                if (parse_hex4((const unsigned char*)&data[i + 2]) < 0) {
+                    return -1;
+                }
+                i += 6;
+                col += 6;
+            } else if (esc == '"' || esc == '\\' || esc == '/' ||
+                       esc == 'b' || esc == 'f' || esc == 'n' ||
+                       esc == 'r' || esc == 't') {
+                i += 2;
+                col += 2;
+            } else {
+                return -1;
+            }
+            continue;
+        }
+        if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') return -1;
+        if (c == '\n') {
+            line++;
+            col = 0;
+        } else {
+            col++;
+        }
+        i++;
+    }
+    return -1;
+}
+
+static int json_skip_primitive_raw(const char* data, long len,
+                                   struct json_pos* pos) {
+    long i = pos->offset;
+    if (i >= len) return -1;
+    char ch = data[i];
+    if (ch == 't') {
+        if (i + 4 <= len && memcmp(data + i, "true", 4) == 0 &&
+            (i + 4 >= len || !isalpha((unsigned char)data[i + 4]))) {
+            pos->offset = i + 4;
+            pos->col += 4;
+            return 0;
+        }
+        return -1;
+    }
+    if (ch == 'f') {
+        if (i + 5 <= len && memcmp(data + i, "false", 5) == 0 &&
+            (i + 5 >= len || !isalpha((unsigned char)data[i + 5]))) {
+            pos->offset = i + 5;
+            pos->col += 5;
+            return 0;
+        }
+        return -1;
+    }
+    if (ch == 'n') {
+        if (i + 4 <= len && memcmp(data + i, "null", 4) == 0 &&
+            (i + 4 >= len || !isalpha((unsigned char)data[i + 4]))) {
+            pos->offset = i + 4;
+            pos->col += 4;
+            return 0;
+        }
+        return -1;
+    }
+    if (ch == '-' || JSON_IS_DIGIT(ch)) {
+        long start = i;
+        if (ch == '-') {
+            i++;
+            if (i >= len || !JSON_IS_DIGIT(data[i])) return -1;
+        }
+        if (data[i] == '0') {
+            i++;
+            if (i < len && JSON_IS_DIGIT(data[i])) return -1;
+        } else {
+            while (i < len && JSON_IS_DIGIT(data[i])) i++;
+        }
+        if (i < len && data[i] == '.') {
+            i++;
+            if (i >= len || !JSON_IS_DIGIT(data[i])) return -1;
+            while (i < len && JSON_IS_DIGIT(data[i])) i++;
+        }
+        if (i < len && (data[i] == 'e' || data[i] == 'E')) {
+            i++;
+            if (i < len && (data[i] == '+' || data[i] == '-')) i++;
+            if (i >= len || !JSON_IS_DIGIT(data[i])) return -1;
+            while (i < len && JSON_IS_DIGIT(data[i])) i++;
+        }
+        pos->col += (int)(i - start);
+        pos->offset = i;
+        return 0;
+    }
+    return -1;
+}
+
 static int json_unmarshal_ignore_value(sstr_t content, struct json_pos* pos,
                                        sstr_t txt) {
-    int brace = 0;
-    int bracket = 0;
-    while (1) {
-        int tk = json_next_token(content, pos, txt);
-        if (tk == JSON_TOKEN_EOF) {
-            sstr_t e = PERROR(pos, "unexpected EOF");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
+    /* Fast path for skipping plain unescaped string values (common in selective parse). */
+    const char* skip_p;
+    size_t skip_l;
+    if (json_read_unescaped_string_slice(content, pos, &skip_p, &skip_l)) {
+        return 0;
+    }
+
+    /* Iterative state machine with explicit container stack (no recursion).
+       Bit value 1 = object '{', 0 = array '['. */
+    unsigned char stack[JSON_MAX_DEPTH + 1];
+    int depth = 0;
+    const char* data = SSTR_CSTR_(content);
+    long len = (long)sstr_length(content);
+    /* Expecting: 0 = value, 1 = comma-or-close, 2 = object-key-or-close */
+    int state = 0;
+
+    for (;;) {
+        if (pos->offset < len) {
+            char c0 = data[pos->offset];
+            if (JSON_IS_SPACE(c0) || c0 == '/') {
+                if (json_skip_space_comments(content, pos) < 0) {
+                    goto fail;
+                }
+            }
         }
-        if (tk == JSON_TOKEN_LEFT_BRACE) {
-            brace++;
-        } else if (tk == JSON_TOKEN_RIGHT_BRACE) {
-            brace--;
-        } else if (tk == JSON_TOKEN_LEFT_BRACKET) {
-            bracket++;
-        } else if (tk == JSON_TOKEN_RIGHT_BRACKET) {
-            bracket--;
+        if (pos->offset >= len) {
+            goto fail;
         }
-        if (brace == 0 && bracket == 0) {
-            break;
+        char ch = data[pos->offset];
+
+        if (state == 0) {
+            if (ch == '"') {
+                if (json_skip_string_raw(data, len, pos) < 0) goto fail;
+                if (depth == 0) return 0;
+                state = 1;
+            } else if (ch == '{') {
+                if (depth >= JSON_MAX_DEPTH) goto fail;
+                stack[depth++] = 1;
+                pos->offset++;
+                pos->col++;
+                /* Check empty object '{}' */
+                if (json_skip_space_comments(content, pos) < 0) goto fail;
+                if (pos->offset < len && data[pos->offset] == '}') {
+                    pos->offset++;
+                    pos->col++;
+                    depth--;
+                    if (depth == 0) return 0;
+                    state = 1;
+                } else {
+                    state = 2;
+                }
+            } else if (ch == '[') {
+                if (depth >= JSON_MAX_DEPTH) goto fail;
+                stack[depth++] = 0;
+                pos->offset++;
+                pos->col++;
+                /* Check empty array '[]' */
+                if (json_skip_space_comments(content, pos) < 0) goto fail;
+                if (pos->offset < len && data[pos->offset] == ']') {
+                    pos->offset++;
+                    pos->col++;
+                    depth--;
+                    if (depth == 0) return 0;
+                    state = 1;
+                } else {
+                    state = 0;
+                }
+            } else {
+                if (json_skip_primitive_raw(data, len, pos) < 0) goto fail;
+                if (depth == 0) return 0;
+                state = 1;
+            }
+        } else if (state == 2) {
+            /* Expecting object key string followed by ':' */
+            if (ch != '"') goto fail;
+            if (json_skip_string_raw(data, len, pos) < 0) goto fail;
+            if (json_skip_space_comments(content, pos) < 0) goto fail;
+            if (pos->offset >= len || data[pos->offset] != ':') goto fail;
+            pos->offset++;
+            pos->col++;
+            state = 0;
+        } else {
+            /* state == 1: expecting ',' or closing '}' / ']' */
+            int is_obj = stack[depth - 1];
+            if (ch == (is_obj ? '}' : ']')) {
+                pos->offset++;
+                pos->col++;
+                depth--;
+                if (depth == 0) return 0;
+                state = 1;
+            } else if (ch == ',') {
+                pos->offset++;
+                pos->col++;
+                state = is_obj ? 2 : 0;
+            } else {
+                goto fail;
+            }
         }
     }
-    return 0;
+
+fail: {
+    sstr_t e = PERROR(pos, "malformed JSON value while skipping");
+    sstr_clear(txt);
+    sstr_append(txt, e);
+    sstr_free(e);
+    return JSON_ERROR;
+}
 }
 
 static int json_field_is_selected(const struct json_parse_param* param,
@@ -1063,6 +1486,9 @@ static void json_clear_struct_value(void* instance_ptr, const char* struct_name)
 static const struct json_nested_mask* json_find_nested_mask(
         const struct json_parse_param* param, int field_index) {
     int i;
+    if (param->nested_masks == NULL || param->nested_mask_count <= 0) {
+        return NULL;
+    }
     for (i = 0; i < param->nested_mask_count; i++) {
         if (param->nested_masks[i].field_index == field_index) {
             return &param->nested_masks[i];
@@ -1091,6 +1517,9 @@ static struct json_field_offset_item* json_array_length_field(
     return json_field_offset_item_find(fi->struct_name, buf);
 }
 
+static void json_clear_oneof_value(void* value_ptr,
+                                   const struct json_field_offset_item* fi);
+
 static void json_clear_map_value(void* value_ptr,
                                  const struct json_field_offset_item* fi) {
     switch (fi->map_value_type) {
@@ -1100,6 +1529,9 @@ static void json_clear_map_value(void* value_ptr,
             break;
         case FIELD_TYPE_STRUCT:
             json_clear_struct_value(value_ptr, fi->field_type_name);
+            break;
+        case FIELD_TYPE_ONEOF:
+            json_clear_oneof_value(value_ptr, fi);
             break;
         default:
             break;
@@ -1288,53 +1720,46 @@ static int json_scan_tag_value(sstr_t content, struct json_pos* pos,
                                sstr_t txt) {
     struct json_pos saved = *pos;
     int found = 0;
+    int expect_comma = 0;
 
     while (1) {
-        sstr_t key_txt = sstr_new();
-        int tk = json_next_token(content, pos, key_txt);
+        int tk = json_next_token(content, pos, txt);
         if (tk == JSON_TOKEN_RIGHT_BRACE || tk == JSON_TOKEN_EOF ||
             tk == JSON_ERROR) {
-            sstr_free(key_txt);
             break;
         }
-        if (tk == JSON_TOKEN_COMMA) {
-            sstr_free(key_txt);
-            continue;
+        if (expect_comma) {
+            if (tk != JSON_TOKEN_COMMA) break;
+            tk = json_next_token(content, pos, txt);
         }
         if (tk != JSON_TOKEN_STRING) {
-            sstr_free(key_txt);
             break;
         }
+        int is_tag = (strcmp(SSTR_CSTR_(txt), tag_field) == 0);
 
-        /* Consume colon. */
-        sstr_t colon_txt = sstr_new();
-        int colon_tk = json_next_token(content, pos, colon_txt);
-        sstr_free(colon_txt);
+        int colon_tk = json_next_token(content, pos, txt);
         if (colon_tk != JSON_TOKEN_COLON) {
-            sstr_free(key_txt);
             break;
         }
 
-        if (strcmp(sstr_cstr(key_txt), tag_field) == 0) {
-            /* Next token must be a string. */
-            sstr_t val_txt = sstr_new();
-            int val_tk = json_next_token(content, pos, val_txt);
+        if (is_tag) {
+            int val_tk = json_next_token(content, pos, txt);
             if (val_tk == JSON_TOKEN_STRING) {
-                sstr_append(out_value, val_txt);
+                sstr_append(out_value, txt);
                 found = 1;
             }
-            sstr_free(val_txt);
-            sstr_free(key_txt);
             break;
         }
-        sstr_free(key_txt);
-        /* Skip the value we don't care about. */
-        json_unmarshal_ignore_value(content, pos, txt);
+        if (json_unmarshal_ignore_value(content, pos, txt) != 0) {
+            break;
+        }
+        expect_comma = 1;
     }
 
     *pos = saved;
     if (!found) {
         sstr_t e = PERROR(pos, "oneof: tag field \"%s\" not found", tag_field);
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         return -1;
@@ -1342,29 +1767,6 @@ static int json_scan_tag_value(sstr_t content, struct json_pos* pos,
     return 0;
 }
 
-/**
- * @brief Generic unmarshal for a oneof (tagged union).
- *
- * Two-pass algorithm:
- *   1. Save pos, read '{', scan for tag field, restore pos.
- *   2. Based on tag string, set the tag enum, then call
- *      json_unmarshal_struct_internal() targeting the variant union member.
- *      That function reads '{' again from the restored position and parses
- *      the whole object — the tag field is simply skipped as an unknown field
- *      by the variant struct's offset table.
- *
- * @param content              Full JSON input.
- * @param pos                  Current parse position (before the '{').
- * @param instance             Pointer to the oneof struct instance.
- * @param tag_field            JSON key name used as discriminator (e.g. "type").
- * @param variant_names        Array of tag string values (one per variant).
- * @param variant_struct_names Array of C struct names (one per variant).
- * @param variant_count        Number of variants.
- * @param tag_offset           offsetof(struct Oneof, tag).
- * @param value_offset         offsetof(struct Oneof, value).
- * @param txt                  Error buffer.
- * @return 0 on success, -1 on error.
- */
 static int json_unmarshal_oneof_internal(sstr_t content, struct json_pos* pos,
                                          void* instance,
                                          const char* tag_field,
@@ -1373,35 +1775,28 @@ static int json_unmarshal_oneof_internal(sstr_t content, struct json_pos* pos,
                                          int variant_count,
                                          int tag_offset, int value_offset,
                                          int depth, sstr_t txt) {
-    /* Save position before '{' for pass 2. */
     struct json_pos saved = *pos;
 
-    /* Pass 1: consume '{', scan for tag, restore position. */
-    sstr_t tmp = sstr_new();
-    int tk = json_next_token(content, pos, tmp);
-    sstr_free(tmp);
-    if (tk == JSON_TOKEN_EOF) {
-        return 0;
-    }
-    if (tk == JSON_ERROR) {
+    int tk = json_next_token(content, pos, txt);
+    if (tk == JSON_TOKEN_EOF || tk == JSON_ERROR) {
         return -1;
     }
     if (tk != JSON_TOKEN_LEFT_BRACE) {
-        sstr_t e = PERROR(pos, "oneof: expected '{' but got token %d", tk);
+        sstr_t e = PERROR(pos, "oneof: expected '{' but got '%s'", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         return -1;
     }
 
-    /* pos is now past '{'. Scan for the tag field. */
     sstr_t tag_value = sstr_new();
+    if (tag_value == NULL) return JSON_GEN_ERROR_MEMORY;
     int r = json_scan_tag_value(content, pos, tag_field, tag_value, txt);
     if (r < 0) {
         sstr_free(tag_value);
         return -1;
     }
 
-    /* Match tag value to a variant. */
     int matched = -1;
     int i;
     for (i = 0; i < variant_count; i++) {
@@ -1413,6 +1808,7 @@ static int json_unmarshal_oneof_internal(sstr_t content, struct json_pos* pos,
     if (matched < 0) {
         sstr_t e = PERROR(pos, "oneof: unknown tag value \"%s\"",
                           sstr_cstr(tag_value));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         sstr_free(tag_value);
@@ -1420,13 +1816,15 @@ static int json_unmarshal_oneof_internal(sstr_t content, struct json_pos* pos,
     }
     sstr_free(tag_value);
 
-    /* Set the tag enum value. */
     *(int*)((char*)instance + tag_offset) = matched;
 
-    /* Pass 2: restore to before '{' and unmarshal as the variant struct.
-     * json_unmarshal_struct_internal will read '{' and parse all fields.
-     * The tag field (e.g. "type") will be looked up in the variant struct's
-     * offset table and not found, so it gets harmlessly skipped. */
+    /* Initialize matched variant with its declared default values */
+    struct json_field_offset_item* vmeta =
+        json_field_offset_item_find(variant_struct_names[matched], "");
+    if (vmeta != NULL && vmeta->init_fn != NULL) {
+        vmeta->init_fn((char*)instance + value_offset);
+    }
+
     *pos = saved;
 
     struct json_parse_param sub;
@@ -1441,32 +1839,12 @@ static int json_unmarshal_oneof_internal(sstr_t content, struct json_pos* pos,
     sub.nested_masks = NULL;
     sub.nested_mask_count = 0;
     r = json_unmarshal_struct_internal(content, pos, &sub, txt);
-    if (r < 0) {
+    if (r != 0) {
         return -1;
     }
     return 0;
 }
 
-/**
- * @brief Unmarshal a JSON array of oneof (tagged union) elements.
- *
- * Parses '[', then for each element calls json_unmarshal_oneof_internal.
- * Grows the array dynamically using JGENC_REALLOC.
- *
- * @param content              Full JSON input.
- * @param pos                  Current parse position (before '[').
- * @param arr_pp               Pointer to the array pointer (output).
- * @param ptrlen               Pointer to the array length (output).
- * @param element_size         sizeof(struct OneofType).
- * @param tag_field            JSON discriminator key name.
- * @param variant_names        Array of variant tag strings.
- * @param variant_struct_names Array of variant struct names.
- * @param variant_count        Number of variants.
- * @param tag_offset           offsetof(struct Oneof, tag).
- * @param value_offset         offsetof(struct Oneof, value).
- * @param txt                  Error buffer.
- * @return 0 on success, -1 on error.
- */
 static int json_unmarshal_array_internal_oneof(
     sstr_t content, struct json_pos* pos,
     void** arr_pp, int* ptrlen, int element_size,
@@ -1479,13 +1857,24 @@ static int json_unmarshal_array_internal_oneof(
 
     int tk = json_next_token(content, pos, txt);
     if (tk == JSON_TOKEN_NULL) {
+        *arr_pp = NULL;
+        *ptrlen = 0;
         return 0;
     }
     if (tk != JSON_TOKEN_LEFT_BRACKET) {
         sstr_t e = PERROR(pos, "expected '[' but got %s", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         return -1;
+    }
+
+    int empty = json_try_consume_rbracket(content, pos);
+    if (empty < 0) return -1;
+    if (empty == 1) {
+        *arr_pp = NULL;
+        *ptrlen = 0;
+        return 0;
     }
 
     char* arr = NULL;
@@ -1493,30 +1882,45 @@ static int json_unmarshal_array_internal_oneof(
     int cap = 0;
 
     while (1) {
-        /* Peek for ']' */
-        struct json_pos peek = *pos;
-        sstr_t peek_txt = sstr_new();
-        int peek_tk = json_next_token(content, &peek, peek_txt);
-        sstr_free(peek_txt);
-        if (peek_tk == JSON_TOKEN_RIGHT_BRACKET) {
-            *pos = peek;
-            break;
-        }
-
-        /* Grow array if needed. */
         if (len >= cap) {
             cap = cap == 0 ? 4 : cap * 2;
-            arr = (char*)JGENC_REALLOC(arr, (size_t)cap * element_size);
-            if (!arr) return -1;
+            char* new_arr = (char*)JGENC_REALLOC(arr, (size_t)cap * (size_t)element_size);
+            if (!new_arr) {
+                for (int k = 0; k < len; ++k) {
+                    char* el = arr + (size_t)k * (size_t)element_size;
+                    int tag = *(int*)(el + tag_offset);
+                    if (tag >= 0 && tag < variant_count) {
+                        json_clear_struct_value(el + value_offset, variant_struct_names[tag]);
+                    }
+                }
+                JGENC_FREE(arr);
+                *arr_pp = NULL;
+                *ptrlen = 0;
+                return -1;
+            }
+            arr = new_arr;
         }
-        memset(arr + len * element_size, 0, (size_t)element_size);
+        char* elem_ptr = arr + (size_t)len * (size_t)element_size;
+        memset(elem_ptr, 0, (size_t)element_size);
+        *(int*)(elem_ptr + tag_offset) = -1;
 
         int r = json_unmarshal_oneof_internal(
-            content, pos,
-            arr + len * element_size,
+            content, pos, elem_ptr,
             tag_field, variant_names, variant_struct_names,
             variant_count, tag_offset, value_offset, depth, txt);
-        if (r < 0) {
+        if (r != 0) {
+            /* Clean up failing element (if tag was matched) and all prior elements */
+            int fail_tag = *(int*)(elem_ptr + tag_offset);
+            if (fail_tag >= 0 && fail_tag < variant_count) {
+                json_clear_struct_value(elem_ptr + value_offset, variant_struct_names[fail_tag]);
+            }
+            for (int k = 0; k < len; ++k) {
+                char* el = arr + (size_t)k * (size_t)element_size;
+                int tag = *(int*)(el + tag_offset);
+                if (tag >= 0 && tag < variant_count) {
+                    json_clear_struct_value(el + value_offset, variant_struct_names[tag]);
+                }
+            }
             JGENC_FREE(arr);
             *arr_pp = NULL;
             *ptrlen = 0;
@@ -1524,30 +1928,29 @@ static int json_unmarshal_array_internal_oneof(
         }
         len++;
 
-        /* Expect ',' or ']'. */
-        peek = *pos;
-        sstr_t sep_txt = sstr_new();
-        peek_tk = json_next_token(content, &peek, sep_txt);
-        sstr_free(sep_txt);
-        if (peek_tk == JSON_TOKEN_RIGHT_BRACKET) {
-            *pos = peek;
+        int sep = json_next_token(content, pos, txt);
+        if (sep == JSON_TOKEN_RIGHT_BRACKET) {
             break;
         }
-        if (peek_tk == JSON_TOKEN_COMMA) {
-            *pos = peek;
+        if (sep == JSON_TOKEN_COMMA) {
             continue;
         }
-        if (peek_tk == JSON_ERROR || peek_tk == JSON_TOKEN_EOF) {
-            JGENC_FREE(arr);
-            *arr_pp = NULL;
-            *ptrlen = 0;
-            return -1;
+        for (int k = 0; k < len; ++k) {
+            char* el = arr + (size_t)k * (size_t)element_size;
+            int tag = *(int*)(el + tag_offset);
+            if (tag >= 0 && tag < variant_count) {
+                json_clear_struct_value(el + value_offset, variant_struct_names[tag]);
+            }
         }
+        JGENC_FREE(arr);
+        *arr_pp = NULL;
+        *ptrlen = 0;
+        return -1;
     }
 
-    /* Shrink to fit. */
     if (len > 0 && len < cap) {
-        arr = (char*)JGENC_REALLOC(arr, (size_t)len * element_size);
+        char* shrunk = (char*)JGENC_REALLOC(arr, (size_t)len * (size_t)element_size);
+        if (shrunk) arr = shrunk;
     }
     *arr_pp = arr;
     *ptrlen = len;
@@ -1562,27 +1965,30 @@ static int json_unmarshal_array_internal_##TYPE(sstr_t content,                \
                                                 struct json_pos* pos,          \
                                                 TYPE** ptr, int* ptrlen,       \
                                                 sstr_t txt) {                  \
+    *ptr = NULL;                                                               \
+    *ptrlen = 0;                                                               \
     int tk = json_next_token(content, pos, txt);                               \
     if (tk != JSON_TOKEN_LEFT_BRACKET) {                                       \
         sstr_t e = PERROR(pos, "expected '[' but got %s", ptoken(tk, txt));    \
+        sstr_clear(txt);                                                       \
         sstr_append(txt, e);                                                   \
         sstr_free(e);                                                          \
-        return -1;                                                             \
+        return JSON_ERROR;                                                     \
     }                                                                          \
+    int empty = json_try_consume_rbracket(content, pos);                       \
+    if (empty < 0) return JSON_ERROR;                                          \
+    if (empty == 1) return 0;                                                  \
     int cap_ = 0;                                                              \
     while (1) {                                                                \
         TYPE res = 0;                                                          \
         int r = json_unmarshal_scalar_##TYPE(content, pos, &res, txt);         \
-        if (r == JSON_TOKEN_RIGHT_BRACKET) {                                   \
-            return 0;                                                          \
-        }                                                                      \
-        if (r < 0) {                                                           \
+        if (r != 0) {                                                          \
             return r;                                                          \
         }                                                                      \
         if (*ptrlen >= cap_) {                                                 \
-            cap_ = cap_ == 0 ? 4 : cap_ * 2;                                  \
-            TYPE* np_ = (TYPE*)JGENC_REALLOC(*ptr, cap_ * sizeof(TYPE));       \
-            if (!np_) return -1;                                               \
+            cap_ = cap_ == 0 ? 4 : cap_ * 2;                                   \
+            TYPE* np_ = (TYPE*)JGENC_REALLOC(*ptr, (size_t)cap_ * sizeof(TYPE));\
+            if (!np_) return JSON_GEN_ERROR_MEMORY;                            \
             *ptr = np_;                                                        \
         }                                                                      \
         (*ptr)[*ptrlen] = res;                                                 \
@@ -1594,17 +2000,12 @@ static int json_unmarshal_array_internal_##TYPE(sstr_t content,                \
         if (tk2 == JSON_TOKEN_COMMA) {                                         \
             continue;                                                          \
         }                                                                      \
-        if (tk2 == JSON_ERROR) {                                               \
-            return -1;                                                         \
-        }                                                                      \
-        if (tk2 == JSON_TOKEN_EOF) {                                           \
-            sstr_t e = PERROR(pos, "parsing array, each EOF");                 \
-            sstr_append(txt, e);                                               \
-            sstr_free(e);                                                      \
-            return -1;                                                         \
-        }                                                                      \
+        sstr_t e = PERROR(pos, "expected ',' or ']' in array");                \
+        sstr_clear(txt);                                                       \
+        sstr_append(txt, e);                                                   \
+        sstr_free(e);                                                          \
+        return JSON_ERROR;                                                     \
     }                                                                          \
-    return 0;                                                                  \
 }
 
 DEFINE_UNMARSHAL_ARRAY_INTERNAL(int)
@@ -1616,50 +2017,52 @@ static int json_unmarshal_array_internal_sstr_t(sstr_t content,
                                                 struct json_pos* pos,
                                                 sstr_t** ptr, int* ptrlen,
                                                 sstr_t txt) {
+    *ptr = NULL;
+    *ptrlen = 0;
     int tk = json_next_token(content, pos, txt);
     if (tk != JSON_TOKEN_LEFT_BRACKET) {
         sstr_t e = PERROR(pos, "expected '[' but got %s", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
     }
+
+    int empty = json_try_consume_rbracket(content, pos);
+    if (empty < 0) return JSON_ERROR;
+    if (empty == 1) return 0;
 
     int cap_ = 0;
     while (1) {
         sstr_t res = NULL;
         int r = json_unmarshal_scalar_sstr_t(content, pos, &res, txt);
-        if (r == JSON_TOKEN_RIGHT_BRACKET) {
-            return 0;
-        }
-        if (r < 0) {
+        if (r != 0) {
             return r;
         }
         if (*ptrlen >= cap_) {
             cap_ = cap_ == 0 ? 4 : cap_ * 2;
-            sstr_t* np_ = (sstr_t*)JGENC_REALLOC(*ptr, cap_ * sizeof(sstr_t));
-            if (!np_) return -1;
+            sstr_t* np_ = (sstr_t*)JGENC_REALLOC(*ptr, (size_t)cap_ * sizeof(sstr_t));
+            if (!np_) {
+                sstr_free(res);
+                return JSON_GEN_ERROR_MEMORY;
+            }
             *ptr = np_;
         }
         (*ptr)[*ptrlen] = res;
         *ptrlen = *ptrlen + 1;
-        int tk = json_next_token(content, pos, txt);
-        if (tk == JSON_TOKEN_RIGHT_BRACKET) {
+        int tk2 = json_next_token(content, pos, txt);
+        if (tk2 == JSON_TOKEN_RIGHT_BRACKET) {
             return 0;
         }
-        if (tk == JSON_TOKEN_COMMA) {
+        if (tk2 == JSON_TOKEN_COMMA) {
             continue;
         }
-        if (tk == JSON_ERROR) {
-            return -1;
-        }
-        if (tk == JSON_TOKEN_EOF) {
-            sstr_t e = PERROR(pos, "parsing array, each EOF");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
-        }
+        sstr_t e = PERROR(pos, "expected ',' or ']' in string array");
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
     }
-    return 0;
 }
 
 DEFINE_UNMARSHAL_ARRAY_INTERNAL(int8_t)
@@ -1671,91 +2074,46 @@ DEFINE_UNMARSHAL_ARRAY_INTERNAL(uint16_t)
 DEFINE_UNMARSHAL_ARRAY_INTERNAL(uint32_t)
 DEFINE_UNMARSHAL_ARRAY_INTERNAL(uint64_t)
 
-int json_unmarshal_array_int(sstr_t content, int** ptr, int* len) {
-    struct json_pos pos;
-    pos.line = 0;
-    pos.col = 0;
-    pos.offset = 0;
-    sstr_t txt = sstr_new();
-    int r = json_unmarshal_array_internal_int(content, &pos, ptr, len, txt);
-    if (r != 0) {
-#ifdef JSON_DEBUG
-        printf("ERROR: %s\n", sstr_cstr(txt));
-#endif
-        JGENC_FREE(*ptr);
-        *ptr = NULL;
-        *len = 0;
-    }
-    sstr_free(txt);
-    return r;
+#define DEFINE_UNMARSHAL_ARRAY_PUBLIC(TYPE)                                     \
+int json_unmarshal_array_##TYPE(sstr_t content, TYPE** ptr, int* len) {        \
+    *ptr = NULL;                                                               \
+    *len = 0;                                                                  \
+    struct json_pos pos;                                                        \
+    pos.line = 0;                                                              \
+    pos.col = 0;                                                               \
+    pos.offset = 0;                                                            \
+    sstr_t txt = sstr_new();                                                   \
+    int r = json_unmarshal_array_internal_##TYPE(content, &pos, ptr, len,      \
+                                                  txt);                        \
+    if (r == 0) {                                                              \
+        r = json_check_trailing_eof(content, &pos, txt);                       \
+    }                                                                          \
+    if (r != 0) {                                                              \
+        JGENC_FREE(*ptr);                                                      \
+        *ptr = NULL;                                                           \
+        *len = 0;                                                              \
+    }                                                                          \
+    sstr_free(txt);                                                            \
+    return r;                                                                  \
 }
 
-int json_unmarshal_array_long(sstr_t content, long** ptr, int* len) {
-    struct json_pos pos;
-    pos.line = 0;
-    pos.col = 0;
-    pos.offset = 0;
-    sstr_t txt = sstr_new();
-    int r = json_unmarshal_array_internal_long(content, &pos, ptr, len, txt);
-
-    if (r != 0) {
-#ifdef JSON_DEBUG
-        printf("ERROR: %s\n", sstr_cstr(txt));
-#endif
-        JGENC_FREE(*ptr);
-        *ptr = NULL;
-        *len = 0;
-    }
-
-    sstr_free(txt);
-    return r;
-}
-
-int json_unmarshal_array_float(sstr_t content, float** ptr, int* len) {
-    struct json_pos pos;
-    pos.line = 0;
-    pos.col = 0;
-    pos.offset = 0;
-    sstr_t txt = sstr_new();
-    int r = json_unmarshal_array_internal_float(content, &pos, ptr, len, txt);
-    if (r != 0) {
-#ifdef JSON_DEBUG
-        printf("ERROR: %s\n", sstr_cstr(txt));
-#endif
-        JGENC_FREE(*ptr);
-        *ptr = NULL;
-        *len = 0;
-    }
-    sstr_free(txt);
-    return r;
-}
-
-int json_unmarshal_array_double(sstr_t content, double** ptr, int* len) {
-    struct json_pos pos;
-    pos.line = 0;
-    pos.col = 0;
-    pos.offset = 0;
-    sstr_t txt = sstr_new();
-    int r = json_unmarshal_array_internal_double(content, &pos, ptr, len, txt);
-    if (r != 0) {
-#ifdef JSON_DEBUG
-        printf("ERROR: %s\n", sstr_cstr(txt));
-#endif
-        JGENC_FREE(*ptr);
-        *ptr = NULL;
-        *len = 0;
-    }
-    sstr_free(txt);
-    return r;
-}
+DEFINE_UNMARSHAL_ARRAY_PUBLIC(int)
+DEFINE_UNMARSHAL_ARRAY_PUBLIC(long)
+DEFINE_UNMARSHAL_ARRAY_PUBLIC(float)
+DEFINE_UNMARSHAL_ARRAY_PUBLIC(double)
 
 int json_unmarshal_array_sstr_t(sstr_t content, sstr_t** ptr, int* len) {
+    *ptr = NULL;
+    *len = 0;
     struct json_pos pos;
     pos.line = 0;
     pos.col = 0;
     pos.offset = 0;
     sstr_t txt = sstr_new();
     int r = json_unmarshal_array_internal_sstr_t(content, &pos, ptr, len, txt);
+    if (r == 0) {
+        r = json_check_trailing_eof(content, &pos, txt);
+    }
     if (r != 0) {
 #ifdef JSON_DEBUG
         printf("ERROR: %s\n", sstr_cstr(txt));
@@ -1772,24 +2130,6 @@ int json_unmarshal_array_sstr_t(sstr_t content, sstr_t** ptr, int* len) {
     return r;
 }
 
-#define DEFINE_UNMARSHAL_ARRAY_PUBLIC(TYPE)                                     \
-int json_unmarshal_array_##TYPE(sstr_t content, TYPE** ptr, int* len) {        \
-    struct json_pos pos;                                                        \
-    pos.line = 0;                                                              \
-    pos.col = 0;                                                               \
-    pos.offset = 0;                                                            \
-    sstr_t txt = sstr_new();                                                   \
-    int r = json_unmarshal_array_internal_##TYPE(content, &pos, ptr, len,      \
-                                                  txt);                        \
-    if (r != 0) {                                                              \
-        JGENC_FREE(*ptr);                                                            \
-        *ptr = NULL;                                                           \
-        *len = 0;                                                              \
-    }                                                                          \
-    sstr_free(txt);                                                            \
-    return r;                                                                  \
-}
-
 DEFINE_UNMARSHAL_ARRAY_PUBLIC(int8_t)
 DEFINE_UNMARSHAL_ARRAY_PUBLIC(int16_t)
 DEFINE_UNMARSHAL_ARRAY_PUBLIC(int32_t)
@@ -1803,66 +2143,65 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                                           struct json_parse_param* param,
                                           sstr_t txt);
 
-/**
- * @brief Parse JSON array with proper memory management
- * @param content JSON content string
- * @param pos Current parsing position
- * @param param Parse parameters
- * @param len Output array length
- * @param txt Error message buffer
- * @return 0 on success, negative on error
- */
 static int json_unmarshal_array_internal(sstr_t content, struct json_pos* pos,
                                          struct json_parse_param* param,
                                          int* len, sstr_t txt) {
     *len = 0;
+    *(void**)param->instance_ptr = NULL;
     struct json_field_offset_item* field =
         json_field_offset_item_find(param->struct_name, "");
     if (field == NULL) {
         sstr_t e = PERROR(pos, "struct %s not found", param->struct_name);
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         return JSON_GEN_ERROR_NOT_FOUND;
     }
-#ifdef JSON_DEBUG
-    printf("array find field struct %s, size %d\n", field->struct_name,
-           field->type_size);
-#endif
 
     int tk = json_next_token(content, pos, txt);
     if (tk != JSON_TOKEN_LEFT_BRACKET) {
         sstr_t e = PERROR(pos, "expected '[' but got %s", ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
         return JSON_GEN_ERROR_PARSE;
     }
 
-    // Check for empty array immediately after '['
-    // We need to peek ahead to see if the next token is ']'
-    struct json_pos peek_pos = *pos;  // Save current position
-    tk = json_next_token(content, &peek_pos, txt);
-    if (tk == JSON_TOKEN_RIGHT_BRACKET) {
-        // Empty array case - update position and return
-        *pos = peek_pos;
+    int empty = json_try_consume_rbracket(content, pos);
+    if (empty < 0) return JSON_GEN_ERROR_PARSE;
+    if (empty == 1) {
         return JSON_GEN_SUCCESS;
     }
-    // If not empty, continue with normal parsing using original position
 
     int cap_ = 0;
     while (1) {
-        void* ptr = JGENC_MALLOC(field->type_size);
-        if (ptr == NULL) {
-            sstr_t e = PERROR(pos, "memory allocation failed for array element");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return JSON_GEN_ERROR_MEMORY;
+        /* Grow array buffer in-place — avoids per-element malloc + memcpy + free */
+        if (*len >= cap_) {
+            cap_ = cap_ == 0 ? 4 : cap_ * 2;
+            void* cur = *(void**)param->instance_ptr;
+            void* pptr = cur ? JGENC_REALLOC(cur, (size_t)cap_ * (size_t)field->type_size)
+                             : JGENC_MALLOC((size_t)cap_ * (size_t)field->type_size);
+            if (pptr == NULL) {
+                sstr_t e = PERROR(pos, "memory reallocation failed for array");
+                sstr_clear(txt);
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_GEN_ERROR_MEMORY;
+            }
+            *(void**)param->instance_ptr = pptr;
         }
-        
-        memset(ptr, 0, field->type_size);
+
+        char* elem_ptr = (char*)(*(void**)param->instance_ptr) +
+                         (size_t)(*len) * (size_t)field->type_size;
+        memset(elem_ptr, 0, (size_t)field->type_size);
+        if (field->init_fn != NULL) {
+            field->init_fn(elem_ptr);
+        }
+
         struct json_parse_param sub_param;
-        sub_param.instance_ptr = ptr;
-        sub_param.in_array = 1;
-        sub_param.in_struct = 0;
+        sub_param.instance_ptr = elem_ptr;
+        sub_param.in_array = 0;
+        sub_param.in_struct = 1;
         sub_param.depth = param->depth + 1;
         sub_param.struct_name = param->struct_name;
         sub_param.field_name = param->field_name;
@@ -1872,68 +2211,37 @@ static int json_unmarshal_array_internal(sstr_t content, struct json_pos* pos,
         sub_param.nested_mask_count = 0;
 
         int r = json_unmarshal_struct_internal(content, pos, &sub_param, txt);
-        
-        // Handle parsing failure - free allocated memory before returning
-        if (r < 0) {
-            JGENC_FREE(ptr);
-            return r;
+        if (r != 0) {
+            /* Clear partially parsed element before returning error */
+            json_clear_struct_value(elem_ptr, param->struct_name);
+            return r < 0 ? r : JSON_GEN_ERROR_PARSE;
         }
-        
-        // Grow array buffer with capacity doubling
-        if (*len >= cap_) {
-            cap_ = cap_ == 0 ? 4 : cap_ * 2;
-            void* pptr = JGENC_REALLOC(*(void**)param->instance_ptr,
-                                 cap_ * field->type_size);
-            if (pptr == NULL) {
-                JGENC_FREE(ptr);
-                sstr_t e = PERROR(pos, "memory reallocation failed for array");
-                sstr_append(txt, e);
-                sstr_free(e);
-                return JSON_GEN_ERROR_MEMORY;
-            }
-            *(void**)param->instance_ptr = pptr;
-        }
-        
-        // Copy element to array and update pointer
-        void* arr_base = *(void**)param->instance_ptr;
-        memcpy(arr_base + (*len * field->type_size), ptr, field->type_size);
-        JGENC_FREE(ptr);
         *len = *len + 1;
 
-        if (r == 1) {
-            return JSON_GEN_SUCCESS;  // finished
-        }
-
-        int tk = json_next_token(content, pos, txt);
-        if (tk == JSON_TOKEN_RIGHT_BRACKET) {
+        int sep = json_next_token(content, pos, txt);
+        if (sep == JSON_TOKEN_RIGHT_BRACKET) {
             return JSON_GEN_SUCCESS;
         }
-        if (tk == JSON_TOKEN_COMMA) {
+        if (sep == JSON_TOKEN_COMMA) {
             continue;
         }
-        if (tk == JSON_ERROR) {
-            return JSON_GEN_ERROR_PARSE;
-        }
-        if (tk == JSON_TOKEN_EOF) {
-            sstr_t e = PERROR(pos, "parsing array, reached EOF unexpectedly");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return JSON_GEN_ERROR_PARSE;
-        }
+        sstr_t e = PERROR(pos, "expected ',' or ']' in struct array");
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_GEN_ERROR_PARSE;
     }
-    return JSON_GEN_SUCCESS;
 }
 
-// Unmarshal a single JSON object into a map container.
-// map_ptr points to the beginning of {entries_ptr, len} pair.
-// entry_size is sizeof(json_map_entry_<type>).
-// value_type is the FIELD_TYPE_* constant for the value.
 static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
                                      void* map_ptr,
-                                     int entry_size, int value_type,
-                                     const char* value_type_name,
-                                     const char** enum_strings, int enum_count,
+                                     const struct json_field_offset_item* fi,
                                      int depth, sstr_t txt) {
+    int entry_size = fi->map_entry_size;
+    int value_type = fi->map_value_type;
+    int value_offset = fi->map_value_offset;
+    const char* value_type_name = fi->field_type_name;
+
     int tk = json_next_token(content, pos, txt);
     if (tk == JSON_TOKEN_NULL) {
         return 0;
@@ -1941,66 +2249,79 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
     if (tk != JSON_TOKEN_LEFT_BRACE) {
         sstr_t e = PERROR(pos, "expected '{' for map but got '%s'",
                           ptoken(tk, txt));
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
     }
 
     char** entries_pp = (char**)map_ptr;
     int* len_p = (int*)((char*)map_ptr + sizeof(void*));
     int cap = *len_p;
     char* entries = *entries_pp;
+    int expect_comma = 0;
 
     while (1) {
         tk = json_next_token(content, pos, txt);
         if (tk == JSON_TOKEN_RIGHT_BRACE) {
             break;
         }
-        if (tk == JSON_TOKEN_COMMA) {
-            continue;
+        if (expect_comma) {
+            if (tk != JSON_TOKEN_COMMA) {
+                sstr_t e = PERROR(pos, "expected ',' or '}' in map but got '%s'",
+                                  ptoken(tk, txt));
+                sstr_clear(txt);
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
+            tk = json_next_token(content, pos, txt);
         }
         if (tk == JSON_TOKEN_EOF || tk == JSON_ERROR) {
-            return -1;
+            return JSON_ERROR;
         }
         if (tk != JSON_TOKEN_STRING) {
             sstr_t e = PERROR(pos, "expected string key in map but got '%s'",
                               ptoken(tk, txt));
+            sstr_clear(txt);
             sstr_append(txt, e);
             sstr_free(e);
-            return -1;
+            return JSON_ERROR;
         }
 
-        // Save the key
         sstr_t key = sstr_dup(txt);
+        if (key == NULL) {
+            return JSON_GEN_ERROR_MEMORY;
+        }
 
-        // Expect colon
         tk = json_next_token(content, pos, txt);
         if (tk != JSON_TOKEN_COLON) {
             sstr_t e = PERROR(pos, "expected ':' in map but got '%s'",
                               ptoken(tk, txt));
+            sstr_clear(txt);
             sstr_append(txt, e);
             sstr_free(e);
             sstr_free(key);
-            return -1;
+            return JSON_ERROR;
         }
 
-        // Grow entries array
         int idx = *len_p;
         if (idx >= cap) {
             cap = cap == 0 ? 4 : cap * 2;
-            entries = (char*)JGENC_REALLOC(entries, (size_t)cap * entry_size);
-            if (!entries) {
+            char* new_entries =
+                (char*)JGENC_REALLOC(entries, (size_t)cap * (size_t)entry_size);
+            if (!new_entries) {
                 sstr_free(key);
-                return -1;
+                return JSON_GEN_ERROR_MEMORY;
             }
+            entries = new_entries;
             *entries_pp = entries;
         }
 
-        char* entry = entries + (size_t)idx * entry_size;
-        // Store key at offset 0 of entry
+        char* entry = entries + (size_t)idx * (size_t)entry_size;
+        memset(entry, 0, (size_t)entry_size);
         *(sstr_t*)entry = key;
-        // Value starts after the key (after sstr_t = sizeof(void*))
-        void* val_ptr = entry + sizeof(sstr_t);
+        void* val_ptr = entry + value_offset;
 
         int r = 0;
         switch (value_type) {
@@ -2009,8 +2330,7 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
                 r = json_unmarshal_scalar_int(content, pos, (int*)val_ptr, txt);
                 break;
             case FIELD_TYPE_LONG:
-                r = json_unmarshal_scalar_long(content, pos, (long*)val_ptr,
-                                               txt);
+                r = json_unmarshal_scalar_long(content, pos, (long*)val_ptr, txt);
                 break;
             case FIELD_TYPE_INT8:
                 r = json_unmarshal_scalar_int8_t(content, pos, (int8_t*)val_ptr, txt);
@@ -2037,12 +2357,10 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
                 r = json_unmarshal_scalar_uint64_t(content, pos, (uint64_t*)val_ptr, txt);
                 break;
             case FIELD_TYPE_FLOAT:
-                r = json_unmarshal_scalar_float(content, pos, (float*)val_ptr,
-                                                txt);
+                r = json_unmarshal_scalar_float(content, pos, (float*)val_ptr, txt);
                 break;
             case FIELD_TYPE_DOUBLE:
-                r = json_unmarshal_scalar_double(content, pos, (double*)val_ptr,
-                                                 txt);
+                r = json_unmarshal_scalar_double(content, pos, (double*)val_ptr, txt);
                 break;
             case FIELD_TYPE_SSTR: {
                 sstr_t s = NULL;
@@ -2052,9 +2370,14 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
             }
             case FIELD_TYPE_ENUM:
                 r = json_unmarshal_scalar_enum(content, pos, (int*)val_ptr,
-                                               enum_strings, enum_count, txt);
+                                               fi->enum_strings, fi->enum_count, txt);
                 break;
             case FIELD_TYPE_STRUCT: {
+                struct json_field_offset_item* smeta =
+                    json_field_offset_item_find(value_type_name, "");
+                if (smeta != NULL && smeta->init_fn != NULL) {
+                    smeta->init_fn(val_ptr);
+                }
                 struct json_parse_param sub;
                 sub.instance_ptr = val_ptr;
                 sub.in_array = 0;
@@ -2069,19 +2392,29 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
                 r = json_unmarshal_struct_internal(content, pos, &sub, txt);
                 break;
             }
+            case FIELD_TYPE_ONEOF:
+                r = json_unmarshal_oneof_internal(
+                    content, pos, val_ptr,
+                    fi->oneof_tag_field, fi->enum_strings,
+                    fi->oneof_variant_structs, fi->enum_count,
+                    fi->oneof_tag_offset, fi->oneof_value_offset,
+                    depth + 1, txt);
+                break;
             default:
-                r = -1;
+                r = JSON_ERROR;
                 break;
         }
-        if (r < 0) {
-            return r;
+        if (r != 0) {
+            sstr_free(key);
+            json_clear_map_value(val_ptr, fi);
+            return r < 0 ? r : JSON_ERROR;
         }
         (*len_p)++;
+        expect_comma = 1;
     }
 
-    // Shrink to fit
     if (*len_p > 0 && *len_p < cap) {
-        entries = (char*)JGENC_REALLOC(entries, (size_t)(*len_p) * entry_size);
+        entries = (char*)JGENC_REALLOC(entries, (size_t)(*len_p) * (size_t)entry_size);
         if (entries) {
             *entries_pp = entries;
         }
@@ -2092,200 +2425,260 @@ static int json_unmarshal_map_object(sstr_t content, struct json_pos* pos,
 static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                                           struct json_parse_param* param,
                                           sstr_t txt) {
-    // Check recursion depth
     if (param->depth > JSON_MAX_DEPTH) {
         sstr_t e = PERROR(pos, "maximum JSON nesting depth (%d) exceeded", JSON_MAX_DEPTH);
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
     }
 
-    // '{'
     int tk = json_next_token(content, pos, txt);
     if (tk == JSON_TOKEN_EOF) {
-        if (!param->in_array) {
-            sstr_t e = PERROR(pos, "expected '{' but got empty input");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
-        }
-        return 0;
-    }
-    if (tk == JSON_ERROR) {
-        return -1;
-    }
-    if (param->in_array && tk == JSON_TOKEN_RIGHT_BRACKET) {
-        return 1;
-    }
-
-    if (tk != JSON_TOKEN_LEFT_BRACE) {
-        sstr_t e = PERROR(pos, "expected '{' but got '%s'", ptoken(tk, txt));
+        sstr_t e = PERROR(pos, "expected '{' but got empty input");
+        sstr_clear(txt);
         sstr_append(txt, e);
         sstr_free(e);
-        return -1;
+        return JSON_ERROR;
+    }
+    if (tk == JSON_ERROR) {
+        return JSON_ERROR;
+    }
+    if (tk != JSON_TOKEN_LEFT_BRACE) {
+        sstr_t e = PERROR(pos, "expected '{' but got '%s'", ptoken(tk, txt));
+        sstr_clear(txt);
+        sstr_append(txt, e);
+        sstr_free(e);
+        return JSON_ERROR;
     }
 
-    // Pre-compute hash prefix for struct_name (avoids re-hashing per field)
     unsigned int st_hash_ = hash_s(param->struct_name, strlen(param->struct_name),
                                    0xbc9f1d34);
+    const char* cdata = SSTR_CSTR_(content);
+    long clen = (long)sstr_length(content);
 
-    // fields
+    int expect_comma = 0;
     while (1) {
-        tk = json_next_token(content, pos, txt);
-        if (tk == JSON_ERROR) {
-            return -1;
+        const char* key_ptr = NULL;
+        size_t key_len = 0;
+
+        /* Fast path for delimiter + unescaped key (avoids copying key into txt) */
+        long fi_off = pos->offset;
+        int fi_line = pos->line;
+        int fi_col = pos->col;
+        while (fi_off < clen && JSON_IS_SPACE(cdata[fi_off])) {
+            if (cdata[fi_off] == '\n') { fi_line++; fi_col = 0; }
+            else { fi_col++; }
+            fi_off++;
         }
-        if (tk == JSON_TOKEN_EOF) {
-            sstr_t e = PERROR(pos, "expected '}' but reach end of file");
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
-        }
-        if (tk == JSON_TOKEN_RIGHT_BRACE) {
+        if (fi_off < clen && cdata[fi_off] == '}') {
+            pos->offset = fi_off + 1;
+            pos->line = fi_line;
+            pos->col = fi_col + 1;
             break;
         }
-        if (tk == JSON_TOKEN_COMMA) {
-            // Peek ahead for trailing comma — skip whitespace/comments,
-            // check raw char instead of allocating sstr_t + full token parse.
-            struct json_pos peek = *pos;
-            json_skip_space_comments(content, &peek);
-            if (peek.offset < (long)sstr_length(content) &&
-                SSTR_CSTR_(content)[peek.offset] == '}') {
-                sstr_t e = PERROR(pos, "trailing comma not allowed before '}'");
+        int fast_key = 0;
+        if (expect_comma) {
+            if (fi_off < clen && cdata[fi_off] == ',') {
+                struct json_pos after_comma;
+                after_comma.offset = fi_off + 1;
+                after_comma.line = fi_line;
+                after_comma.col = fi_col + 1;
+                if (json_read_unescaped_string_slice(content, &after_comma,
+                                                     &key_ptr, &key_len)) {
+                    *pos = after_comma;
+                    fast_key = 1;
+                }
+            }
+        } else if (fi_off < clen && cdata[fi_off] == '"') {
+            pos->offset = fi_off;
+            pos->line = fi_line;
+            pos->col = fi_col;
+            fast_key = json_read_unescaped_string_slice(content, pos,
+                                                        &key_ptr, &key_len);
+        }
+
+        if (!fast_key) {
+            tk = json_next_token(content, pos, txt);
+            if (tk == JSON_ERROR) {
+                return JSON_ERROR;
+            }
+            if (tk == JSON_TOKEN_EOF) {
+                sstr_t e = PERROR(pos, "expected '}' but reached end of file");
+                sstr_clear(txt);
                 sstr_append(txt, e);
                 sstr_free(e);
-                return -1;
+                return JSON_ERROR;
             }
-            continue;
+            if (tk == JSON_TOKEN_RIGHT_BRACE) {
+                break;
+            }
+            if (expect_comma) {
+                if (tk != JSON_TOKEN_COMMA) {
+                    sstr_t e = PERROR(pos, "expected ',' or '}' but got '%s'",
+                                      ptoken(tk, txt));
+                    sstr_clear(txt);
+                    sstr_append(txt, e);
+                    sstr_free(e);
+                    return JSON_ERROR;
+                }
+                tk = json_next_token(content, pos, txt);
+                if (tk == JSON_TOKEN_RIGHT_BRACE) {
+                    sstr_t e = PERROR(pos, "trailing comma not allowed before '}'");
+                    sstr_clear(txt);
+                    sstr_append(txt, e);
+                    sstr_free(e);
+                    return JSON_ERROR;
+                }
+            }
+
+            if (tk != JSON_TOKEN_STRING) {
+                sstr_t e = PERROR(pos, "expected field_name string but got '%s'",
+                                  ptoken(tk, txt));
+                sstr_clear(txt);
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
+            }
+            key_ptr = SSTR_CSTR_(txt);
+            key_len = sstr_length(txt);
         }
 
-        // field_name
-        if (tk != JSON_TOKEN_STRING) {
-            sstr_t e = PERROR(pos, "expected field_name string but got '%s'",
-                              ptoken(tk, txt));
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
+        /* Fast path for ':' separator */
+        long col_off = pos->offset;
+        int col_line = pos->line;
+        int col_col = pos->col;
+        while (col_off < clen && JSON_IS_SPACE(cdata[col_off])) {
+            if (cdata[col_off] == '\n') { col_line++; col_col = 0; }
+            else { col_col++; }
+            col_off++;
         }
-
-        struct json_field_offset_item* fi =
-            json_field_offset_item_find_ph(st_hash_, param->struct_name,
-                                           SSTR_CSTR_(txt), sstr_length(txt));
-        if (fi == NULL) {
-#if JSON_DEBUG
-            printf("json_field_offset_item_find NULL, ignoring...\n");
-#endif
-            // Consume the expected colon before skipping the value.
+        if (col_off < clen && cdata[col_off] == ':') {
+            pos->offset = col_off + 1;
+            pos->line = col_line;
+            pos->col = col_col + 1;
+        } else {
             tk = json_next_token(content, pos, txt);
             if (tk != JSON_TOKEN_COLON) {
                 sstr_t e =
                     PERROR(pos, "expected ':' but got '%s'", ptoken(tk, txt));
+                sstr_clear(txt);
                 sstr_append(txt, e);
                 sstr_free(e);
-                return -1;
+                return JSON_ERROR;
             }
-            if (json_unmarshal_ignore_value(content, pos, txt) != 0) {
-                return -1;
-            }
-            continue;
         }
-#if JSON_DEBUG
-        printf("field found: %s->%s %s is_array: %d\n", (fi->struct_name),
-               (fi->field_name), fi->field_type_name, fi->is_array);
-#endif
-        tk = json_next_token(content, pos, txt);
-        if (tk != JSON_TOKEN_COLON) {
-            sstr_t e =
-                PERROR(pos, "expected ':' but got '%s'", ptoken(tk, txt));
-            sstr_append(txt, e);
-            sstr_free(e);
-            return -1;
+
+        struct json_field_offset_item* fi =
+            json_field_offset_item_find_ph(st_hash_, param->struct_name,
+                                           key_ptr, key_len);
+        /* Reject internal metadata entries (field_index < 0, e.g. "" and "_len") */
+        if (fi == NULL || fi->field_index < 0) {
+            if (json_unmarshal_ignore_value(content, pos, txt) != 0) {
+                return JSON_ERROR;
+            }
+            expect_comma = 1;
+            continue;
         }
         if (!json_field_is_selected(param, fi)) {
             if (json_unmarshal_ignore_value(content, pos, txt) != 0) {
-                return -1;
+                return JSON_ERROR;
             }
+            expect_comma = 1;
             continue;
         }
-        if (param->field_mask != NULL) {
+
+        /* For _deep selective parse on a nested struct with a sub-mask, do NOT
+           wipe unselected sub-fields before descending. */
+        const struct json_nested_mask* matched_nm =
+            (fi->field_type == FIELD_TYPE_STRUCT && !fi->is_array)
+                ? json_find_nested_mask(param, fi->field_index)
+                : NULL;
+        if (param->field_mask != NULL && matched_nm == NULL) {
             json_clear_field_value(param->instance_ptr, fi);
         }
 
-        // Handle nullable fields: accept JSON null
+        /* Handle nullable fields: accept JSON null and clear any existing value */
         if (fi->is_nullable) {
             struct json_pos peek = *pos;
-            sstr_t peek_txt = sstr_new();
-            int peek_tk = json_next_token(content, &peek, peek_txt);
-            sstr_free(peek_txt);
-            if (peek_tk == JSON_TOKEN_NULL) {
+            if (json_skip_space_comments(content, &peek) == 0 &&
+                peek.offset + 4 <= (long)sstr_length(content) &&
+                memcmp(SSTR_CSTR_(content) + peek.offset, "null", 4) == 0 &&
+                (peek.offset + 4 >= (long)sstr_length(content) ||
+                 !isalpha((unsigned char)SSTR_CSTR_(content)[peek.offset + 4]))) {
+                peek.offset += 4;
+                peek.col += 4;
                 *pos = peek;
-                // has_field remains false from init
+                json_clear_field_value(param->instance_ptr, fi);
+                expect_comma = 1;
                 continue;
             }
         }
 
         if (fi->field_type == FIELD_TYPE_MAP) {
+            if (param->field_mask == NULL) {
+                /* Clear prior map value on duplicate key */
+                json_clear_field_value(param->instance_ptr, fi);
+            }
             if (fi->is_array) {
-                // array of maps: "field": [{...}, {...}, ...]
-                sstr_t field_len_name = sstr(fi->field_name);
-                sstr_append_cstr(field_len_name, "_len");
-                struct json_field_offset_item* len_fi =
-                    json_field_offset_item_find(param->struct_name,
-                                                sstr_cstr(field_len_name));
-                sstr_free(field_len_name);
+                struct json_field_offset_item* len_fi = json_array_length_field(fi);
                 if (len_fi == NULL) {
-                    return -1;
+                    return JSON_ERROR;
                 }
 
                 int tk2 = json_next_token(content, pos, txt);
                 if (tk2 == JSON_TOKEN_NULL) {
+                    expect_comma = 1;
                     continue;
                 }
                 if (tk2 != JSON_TOKEN_LEFT_BRACKET) {
                     sstr_t e = PERROR(pos, "expected '[' for map array but got '%s'",
                                       ptoken(tk2, txt));
+                    sstr_clear(txt);
                     sstr_append(txt, e);
                     sstr_free(e);
-                    return -1;
+                    return JSON_ERROR;
                 }
 
-                // pointer to the map array pointer
+                int empty = json_try_consume_rbracket(content, pos);
+                if (empty < 0) return JSON_ERROR;
+                if (empty == 1) {
+                    *(int*)((char*)param->instance_ptr + len_fi->offset) = 0;
+                    if (fi->has_field_offset >= 0) {
+                        *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
+                    }
+                    expect_comma = 1;
+                    continue;
+                }
+
                 char** arr_pp = (char**)((char*)param->instance_ptr + fi->offset);
                 char* arr = *arr_pp;
                 int arr_len = 0;
                 int arr_cap = 0;
 
                 while (1) {
-                    // peek for ] or ,
-                    struct json_pos peek = *pos;
-                    sstr_t peek_txt = sstr_new();
-                    tk2 = json_next_token(content, &peek, peek_txt);
-                    sstr_free(peek_txt);
-                    if (tk2 == JSON_TOKEN_RIGHT_BRACKET) {
-                        *pos = peek;
-                        break;
-                    }
-
-                    // grow array
                     if (arr_len >= arr_cap) {
                         arr_cap = arr_cap == 0 ? 4 : arr_cap * 2;
-                        arr = (char*)JGENC_REALLOC(arr, (size_t)arr_cap * fi->type_size);
-                        if (!arr) return -1;
+                        char* new_arr = (char*)JGENC_REALLOC(
+                            arr, (size_t)arr_cap * (size_t)fi->type_size);
+                        if (!new_arr) {
+                            *(int*)((char*)param->instance_ptr + len_fi->offset) = arr_len;
+                            return JSON_GEN_ERROR_MEMORY;
+                        }
+                        arr = new_arr;
                         *arr_pp = arr;
                     }
 
-                    // Init the new map container: entries=NULL, len=0
-                    char* map_ptr = arr + (size_t)arr_len * fi->type_size;
+                    char* map_ptr = arr + (size_t)arr_len * (size_t)fi->type_size;
                     *(void**)map_ptr = NULL;
                     *(int*)(map_ptr + sizeof(void*)) = 0;
 
                     int r = json_unmarshal_map_object(
-                        content, pos, map_ptr,
-                        fi->map_entry_size, fi->map_value_type,
-                        fi->field_type_name,
-                        fi->enum_strings, fi->enum_count,
-                        param->depth + 1, txt);
-                    if (r < 0) return r;
+                        content, pos, map_ptr, fi, param->depth + 1, txt);
+                    if (r != 0) {
+                        *(int*)((char*)param->instance_ptr + len_fi->offset) = arr_len + 1;
+                        return r < 0 ? r : JSON_ERROR;
+                    }
                     arr_len++;
 
                     tk2 = json_next_token(content, pos, txt);
@@ -2295,54 +2688,54 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                     if (tk2 == JSON_TOKEN_COMMA) {
                         continue;
                     }
-                    return -1;
+                    *(int*)((char*)param->instance_ptr + len_fi->offset) = arr_len;
+                    return JSON_ERROR;
                 }
 
-                // Shrink to fit
                 if (arr_len > 0 && arr_len < arr_cap) {
-                    arr = (char*)JGENC_REALLOC(arr, (size_t)arr_len * fi->type_size);
-                    if (arr) *arr_pp = arr;
+                    char* shrunk = (char*)JGENC_REALLOC(
+                        arr, (size_t)arr_len * (size_t)fi->type_size);
+                    if (shrunk) *arr_pp = shrunk;
                 }
                 *(int*)((char*)param->instance_ptr + len_fi->offset) = arr_len;
             } else {
-                // scalar map: "field": {...}
                 void* map_ptr = (char*)param->instance_ptr + fi->offset;
                 int r = json_unmarshal_map_object(
-                    content, pos, map_ptr,
-                    fi->map_entry_size, fi->map_value_type,
-                    fi->field_type_name,
-                    fi->enum_strings, fi->enum_count,
-                    param->depth + 1, txt);
-                if (r < 0) return r;
+                    content, pos, map_ptr, fi, param->depth + 1, txt);
+                if (r != 0) return r < 0 ? r : JSON_ERROR;
             }
             if (fi->has_field_offset >= 0) {
                 *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
             }
+            expect_comma = 1;
             continue;
         }
 
         if (fi->is_array && fi->array_size > 0) {
-            // fixed-size array: parse directly into inline buffer
+            if (param->field_mask == NULL) {
+                json_clear_field_value(param->instance_ptr, fi);
+            }
             int count = 0;
             int max_size = fi->array_size;
-            void* base = (char*)param->instance_ptr + fi->offset;
+            char* base = (char*)param->instance_ptr + fi->offset;
 
             int tk2 = json_next_token(content, pos, txt);
             if (tk2 != JSON_TOKEN_LEFT_BRACKET) {
                 sstr_t e = PERROR(pos, "expected '[' but got '%s'",
                                   ptoken(tk2, txt));
+                sstr_clear(txt);
                 sstr_append(txt, e);
                 sstr_free(e);
-                return -1;
+                return JSON_ERROR;
             }
 
-            // peek for empty array
-            struct json_pos peek = *pos;
-            sstr_t peek_txt = sstr_new();
-            tk2 = json_next_token(content, &peek, peek_txt);
-            sstr_free(peek_txt);
-            if (tk2 == JSON_TOKEN_RIGHT_BRACKET) {
-                *pos = peek;
+            int empty = json_try_consume_rbracket(content, pos);
+            if (empty < 0) return JSON_ERROR;
+            if (empty == 1) {
+                if (fi->has_field_offset >= 0) {
+                    *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
+                }
+                expect_comma = 1;
                 continue;
             }
 
@@ -2351,9 +2744,10 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                     sstr_t e = PERROR(pos, "fixed-size array overflow: "
                                       "max %d elements for field '%s'",
                                       max_size, fi->field_name);
+                    sstr_clear(txt);
                     sstr_append(txt, e);
                     sstr_free(e);
-                    return -1;
+                    return JSON_ERROR;
                 }
                 int r;
                 switch (fi->field_type) {
@@ -2407,9 +2801,8 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                             &((double*)base)[count], txt);
                         break;
                     case FIELD_TYPE_SSTR: {
-                        sstr_t s = NULL;
-                        r = json_unmarshal_scalar_sstr_t(content, pos, &s, txt);
-                        ((sstr_t*)base)[count] = s;
+                        sstr_t* slot = &((sstr_t*)base)[count];
+                        r = json_unmarshal_scalar_sstr_t(content, pos, slot, txt);
                         break;
                     }
                     case FIELD_TYPE_ENUM:
@@ -2418,11 +2811,16 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                             fi->enum_strings, fi->enum_count, txt);
                         break;
                     case FIELD_TYPE_STRUCT: {
+                        char* elem = base + (size_t)count * (size_t)fi->type_size;
+                        struct json_field_offset_item* smeta =
+                            json_field_offset_item_find(fi->field_type_name, "");
+                        if (smeta != NULL && smeta->init_fn != NULL) {
+                            smeta->init_fn(elem);
+                        }
                         struct json_parse_param sub;
-                        sub.instance_ptr =
-                            (char*)base + count * fi->type_size;
-                        sub.in_array = 1;
-                        sub.in_struct = 0;
+                        sub.instance_ptr = elem;
+                        sub.in_array = 0;
+                        sub.in_struct = 1;
                         sub.depth = param->depth + 1;
                         sub.struct_name = fi->field_type_name;
                         sub.field_name = fi->field_name;
@@ -2437,7 +2835,7 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                     case FIELD_TYPE_ONEOF:
                         r = json_unmarshal_oneof_internal(
                             content, pos,
-                            (char*)base + count * fi->type_size,
+                            base + (size_t)count * (size_t)fi->type_size,
                             fi->oneof_tag_field,
                             fi->enum_strings,
                             fi->oneof_variant_structs,
@@ -2447,14 +2845,11 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                             param->depth + 1, txt);
                         break;
                     default:
-                        r = -1;
+                        r = JSON_ERROR;
                         break;
                 }
-                if (r == JSON_TOKEN_RIGHT_BRACKET) {
-                    break;
-                }
-                if (r < 0) {
-                    return r;
+                if (r != 0) {
+                    return r < 0 ? r : JSON_ERROR;
                 }
                 count++;
 
@@ -2465,35 +2860,39 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                 if (tk2 == JSON_TOKEN_COMMA) {
                     continue;
                 }
-                if (tk2 == JSON_ERROR || tk2 == JSON_TOKEN_EOF) {
-                    return -1;
-                }
+                sstr_t e = PERROR(pos, "expected ',' or ']' in fixed array");
+                sstr_clear(txt);
+                sstr_append(txt, e);
+                sstr_free(e);
+                return JSON_ERROR;
             }
             if (fi->has_field_offset >= 0) {
                 *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
             }
+            expect_comma = 1;
             continue;
         }
 
         if (fi->is_array) {
-            sstr_t field_len_name = sstr(fi->field_name);
-            sstr_append_cstr(field_len_name, "_len");
-            struct json_field_offset_item* len_fi = json_field_offset_item_find(
-                param->struct_name, sstr_cstr(field_len_name));
-            sstr_free(field_len_name);
+            if (param->field_mask == NULL) {
+                json_clear_field_value(param->instance_ptr, fi);
+            }
+            struct json_field_offset_item* len_fi = json_array_length_field(fi);
             if (len_fi == NULL) {
-                sstr_t e = PERROR(pos, "field %s not found",
-                                  sstr_cstr(field_len_name));
+                sstr_t e = PERROR(pos, "field %s_len not found", fi->field_name);
+                sstr_clear(txt);
                 sstr_append(txt, e);
                 sstr_free(e);
-                return -1;
+                return JSON_ERROR;
             }
             int len = 0;
+            int r_arr = 0;
+            char* field_addr = (char*)param->instance_ptr + fi->offset;
 
             switch (fi->field_type) {
                 case FIELD_TYPE_STRUCT: {
                     struct json_parse_param ar_param;
-                    ar_param.instance_ptr = fi->offset + param->instance_ptr;
+                    ar_param.instance_ptr = field_addr;
                     ar_param.in_array = 1;
                     ar_param.in_struct = 0;
                     ar_param.depth = param->depth;
@@ -2503,90 +2902,71 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                     ar_param.field_mask_word_count = 0;
                     ar_param.nested_masks = NULL;
                     ar_param.nested_mask_count = 0;
-                    int r = json_unmarshal_array_internal(content, pos,
+                    r_arr = json_unmarshal_array_internal(content, pos,
                                                           &ar_param, &len, txt);
-                    if (r < 0) {
-                        return r;
-                    }
-
                     break;
                 }
                 case FIELD_TYPE_INT:
                 case FIELD_TYPE_BOOL:
-                    json_unmarshal_array_internal_int(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_int(
+                        content, pos, (int**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_LONG:
-                    json_unmarshal_array_internal_long(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_long(
+                        content, pos, (long**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_INT8:
-                    json_unmarshal_array_internal_int8_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_int8_t(
+                        content, pos, (int8_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_INT16:
-                    json_unmarshal_array_internal_int16_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_int16_t(
+                        content, pos, (int16_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_INT32:
-                    json_unmarshal_array_internal_int32_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_int32_t(
+                        content, pos, (int32_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_INT64:
-                    json_unmarshal_array_internal_int64_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_int64_t(
+                        content, pos, (int64_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_UINT8:
-                    json_unmarshal_array_internal_uint8_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_uint8_t(
+                        content, pos, (uint8_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_UINT16:
-                    json_unmarshal_array_internal_uint16_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_uint16_t(
+                        content, pos, (uint16_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_UINT32:
-                    json_unmarshal_array_internal_uint32_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_uint32_t(
+                        content, pos, (uint32_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_UINT64:
-                    json_unmarshal_array_internal_uint64_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_uint64_t(
+                        content, pos, (uint64_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_FLOAT:
-                    json_unmarshal_array_internal_float(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_float(
+                        content, pos, (float**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_DOUBLE:
-                    json_unmarshal_array_internal_double(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_double(
+                        content, pos, (double**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_SSTR:
-                    json_unmarshal_array_internal_sstr_t(
-                        content, pos, fi->offset + param->instance_ptr, &len,
-                        txt);
+                    r_arr = json_unmarshal_array_internal_sstr_t(
+                        content, pos, (sstr_t**)field_addr, &len, txt);
                     break;
                 case FIELD_TYPE_ENUM:
-                    json_unmarshal_array_internal_enum(
-                        content, pos,
-                        (int**)(fi->offset + param->instance_ptr), &len,
+                    r_arr = json_unmarshal_array_internal_enum(
+                        content, pos, (int**)field_addr, &len,
                         fi->enum_strings, fi->enum_count, txt);
                     break;
-                case FIELD_TYPE_ONEOF: {
-                    int r2 = json_unmarshal_array_internal_oneof(
-                        content, pos,
-                        (void**)(fi->offset + param->instance_ptr), &len,
+                case FIELD_TYPE_ONEOF:
+                    r_arr = json_unmarshal_array_internal_oneof(
+                        content, pos, (void**)field_addr, &len,
                         fi->type_size,
                         fi->oneof_tag_field,
                         fi->enum_strings,
@@ -2595,22 +2975,26 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                         fi->oneof_tag_offset,
                         fi->oneof_value_offset,
                         param->depth + 1, txt);
-                    if (r2 < 0) return -1;
                     break;
-                }
                 default: {
                     sstr_t e = PERROR(pos, "unsupported field type %d",
                                       fi->field_type);
+                    sstr_clear(txt);
                     sstr_append(txt, e);
                     sstr_free(e);
-                    return -1;
+                    return JSON_ERROR;
                 }
             }
-            *(int*)(param->instance_ptr + len_fi->offset) = len;
+            /* Always record len so struct_clear frees any partial elements on error */
+            *(int*)((char*)param->instance_ptr + len_fi->offset) = len;
+            if (r_arr != 0) {
+                return r_arr < 0 ? r_arr : JSON_ERROR;
+            }
 
             if (fi->has_field_offset >= 0) {
                 *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
             }
+            expect_comma = 1;
             continue;
         }
 
@@ -2622,148 +3006,114 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                 r = json_unmarshal_scalar_int(
                     content, pos,
                     (int*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_LONG:
                 r = json_unmarshal_scalar_long(
                     content, pos,
                     (long*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_INT8:
                 r = json_unmarshal_scalar_int8_t(
                     content, pos,
                     (int8_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_INT16:
                 r = json_unmarshal_scalar_int16_t(
                     content, pos,
                     (int16_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_INT32:
                 r = json_unmarshal_scalar_int32_t(
                     content, pos,
                     (int32_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_INT64:
                 r = json_unmarshal_scalar_int64_t(
                     content, pos,
                     (int64_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_UINT8:
                 r = json_unmarshal_scalar_uint8_t(
                     content, pos,
                     (uint8_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_UINT16:
                 r = json_unmarshal_scalar_uint16_t(
                     content, pos,
                     (uint16_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_UINT32:
                 r = json_unmarshal_scalar_uint32_t(
                     content, pos,
                     (uint32_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_UINT64:
                 r = json_unmarshal_scalar_uint64_t(
                     content, pos,
                     (uint64_t*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
-
             case FIELD_TYPE_FLOAT:
                 r = json_unmarshal_scalar_float(
                     content, pos,
                     (float*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_DOUBLE:
                 r = json_unmarshal_scalar_double(
                     content, pos,
                     (double*)((char*)param->instance_ptr + fi->offset), txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
             case FIELD_TYPE_SSTR: {
-                sstr_t s = NULL;
-                r = json_unmarshal_scalar_sstr_t(content, pos, &s, txt);
-                *(sstr_t*)((char*)param->instance_ptr + fi->offset) = (void*)s;
-                if (r != 0) {
-                    return r;
-                }
+                sstr_t* slot = (sstr_t*)((char*)param->instance_ptr + fi->offset);
+                r = json_unmarshal_scalar_sstr_t(content, pos, slot, txt);
+                if (r != 0) return r;
                 break;
             }
-
             case FIELD_TYPE_STRUCT: {
-                const struct json_nested_mask* nm =
-                    json_find_nested_mask(param, fi->field_index);
                 struct json_parse_param sub_param;
-                sub_param.instance_ptr = param->instance_ptr + fi->offset;
+                sub_param.instance_ptr = (char*)param->instance_ptr + fi->offset;
                 sub_param.in_array = 0;
                 sub_param.in_struct = 1;
                 sub_param.depth = param->depth + 1;
                 sub_param.struct_name = fi->field_type_name;
                 sub_param.field_name = fi->field_name;
-                if (nm) {
-                    sub_param.field_mask = nm->mask;
-                    sub_param.field_mask_word_count = nm->mask_word_count;
-                    sub_param.nested_masks = nm->sub_masks;
-                    sub_param.nested_mask_count = nm->sub_mask_count;
+                if (matched_nm) {
+                    sub_param.field_mask = matched_nm->mask;
+                    sub_param.field_mask_word_count = matched_nm->mask_word_count;
+                    sub_param.nested_masks = matched_nm->sub_masks;
+                    sub_param.nested_mask_count = matched_nm->sub_mask_count;
                 } else {
                     sub_param.field_mask = NULL;
                     sub_param.field_mask_word_count = 0;
                     sub_param.nested_masks = NULL;
                     sub_param.nested_mask_count = 0;
                 }
-                tk = json_unmarshal_struct_internal(content, pos, &sub_param,
-                                                    txt);
-                if (tk == -1) {
-                    return -1;
-                }
-            } break;
-
+                r = json_unmarshal_struct_internal(content, pos, &sub_param, txt);
+                if (r != 0) return r < 0 ? r : JSON_ERROR;
+                break;
+            }
             case FIELD_TYPE_ENUM:
                 r = json_unmarshal_scalar_enum(
                     content, pos,
                     (int*)((char*)param->instance_ptr + fi->offset),
                     fi->enum_strings, fi->enum_count, txt);
-                if (r != 0) {
-                    return r;
-                }
+                if (r != 0) return r;
                 break;
-
-            case FIELD_TYPE_ONEOF: {
+            case FIELD_TYPE_ONEOF:
+                if (param->field_mask == NULL) {
+                    json_clear_field_value(param->instance_ptr, fi);
+                }
                 r = json_unmarshal_oneof_internal(
                     content, pos,
                     (char*)param->instance_ptr + fi->offset,
@@ -2774,15 +3124,13 @@ static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                     fi->oneof_tag_offset,
                     fi->oneof_value_offset,
                     param->depth + 1, txt);
-                if (r < 0) {
-                    return -1;
-                }
-            } break;
+                if (r != 0) return r < 0 ? r : JSON_ERROR;
+                break;
         }
         if (fi->has_field_offset >= 0) {
             *(bool*)((char*)param->instance_ptr + fi->has_field_offset) = true;
         }
+        expect_comma = 1;
     }
-    //
     return 0;
 }

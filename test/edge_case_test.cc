@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <string>
 #include <cstring>
 
@@ -766,4 +767,185 @@ TEST(OverflowBoundary, ExactMinValues) {
     EXPECT_EQ(obj.i64, INT64_MIN);
     sstr_free(json);
     PreciseInts_clear(&obj);
+}
+
+// ==========================================================================
+// v1.2.0 regression tests
+// ==========================================================================
+
+TEST(JsonErrorEx, ReportsLineColOffsetAndMessage) {
+    struct TestStruct obj;
+    TestStruct_init(&obj);
+
+    sstr_t bad = sstr("{\n  \"int_val\": \"not_an_int\"\n}");
+    struct json_error err;
+    int rc = json_unmarshal_TestStruct_ex(bad, &obj, &err);
+    EXPECT_NE(rc, 0);
+    EXPECT_NE(err.code, 0);
+    EXPECT_GE(err.line, 2);
+    EXPECT_GT(err.col, 0);
+    EXPECT_GT(err.offset, 0);
+    EXPECT_NE(err.message[0], '\0');
+
+    sstr_t good = sstr("{\"int_val\": 42}");
+    rc = json_unmarshal_TestStruct_ex(good, &obj, &err);
+    EXPECT_EQ(rc, 0);
+    EXPECT_EQ(err.code, 0);
+    EXPECT_EQ(err.message[0], '\0');
+    EXPECT_EQ(obj.int_val, 42);
+
+    sstr_free(bad);
+    sstr_free(good);
+    TestStruct_clear(&obj);
+}
+
+TEST(JsonStrictness, RejectsTrailingGarbageAndAllowsWhitespace) {
+    struct TestStruct obj;
+    TestStruct_init(&obj);
+
+    sstr_t garbage = sstr("{\"int_val\": 1} trailing");
+    EXPECT_NE(json_unmarshal_TestStruct(garbage, &obj), 0);
+
+    sstr_t ws = sstr("{\"int_val\": 7}   \n\t ");
+    EXPECT_EQ(json_unmarshal_TestStruct(ws, &obj), 0);
+    EXPECT_EQ(obj.int_val, 7);
+
+    sstr_free(garbage);
+    sstr_free(ws);
+    TestStruct_clear(&obj);
+}
+
+TEST(JsonStrictness, UnmarshalFromSstrRef) {
+    const char* raw = "{\"int_val\": 123, \"sstr_val\": \"from_ref\"}";
+    sstr_t ref = sstr_ref(raw, strlen(raw));
+    struct TestStruct obj;
+    TestStruct_init(&obj);
+    ASSERT_EQ(json_unmarshal_TestStruct(ref, &obj), 0);
+    EXPECT_EQ(obj.int_val, 123);
+    EXPECT_STREQ(sstr_cstr(obj.sstr_val), "from_ref");
+    TestStruct_clear(&obj);
+    sstr_free(ref);
+}
+
+TEST(JsonFloatSpecial, NanAndInfMarshalAsNull) {
+    struct TestStruct obj;
+    TestStruct_init(&obj);
+    obj.double_val = NAN;
+    obj.float_val = INFINITY;
+
+    sstr_t out = sstr_new();
+    ASSERT_EQ(json_marshal_TestStruct(&obj, out), 0);
+    EXPECT_NE(strstr(sstr_cstr(out), "\"double_val\":null"), nullptr)
+        << "Expected double NaN as null, got: " << sstr_cstr(out);
+    EXPECT_NE(strstr(sstr_cstr(out), "\"float_val\":null"), nullptr)
+        << "Expected float Inf as null, got: " << sstr_cstr(out);
+
+    sstr_free(out);
+    TestStruct_clear(&obj);
+}
+
+TEST(JsonBoolContainers, BoolMapAndFixedBoolArrayMarshalAsTrueFalse) {
+    struct FixedArrayStruct fa;
+    FixedArrayStruct_init(&fa);
+    fa.fixed_bools[0] = true;
+    fa.fixed_bools[1] = false;
+
+    sstr_t out = sstr_new();
+    ASSERT_EQ(json_marshal_FixedArrayStruct(&fa, out), 0);
+    EXPECT_NE(strstr(sstr_cstr(out), "\"fixed_bools\":[true,false]"), nullptr)
+        << "Expected [true,false], got: " << sstr_cstr(out);
+
+    struct FixedArrayStruct fa2;
+    FixedArrayStruct_init(&fa2);
+    ASSERT_EQ(json_unmarshal_FixedArrayStruct(out, &fa2), 0);
+    EXPECT_TRUE(fa2.fixed_bools[0]);
+    EXPECT_FALSE(fa2.fixed_bools[1]);
+    sstr_free(out);
+    FixedArrayStruct_clear(&fa);
+    FixedArrayStruct_clear(&fa2);
+
+    struct MapAllTypesStruct m;
+    MapAllTypesStruct_init(&m);
+    m.bool_map.entries = (decltype(m.bool_map.entries))calloc(2, sizeof(*m.bool_map.entries));
+    m.bool_map.len = 2;
+    m.bool_map.entries[0].key = sstr("yes");
+    m.bool_map.entries[0].value = true;
+    m.bool_map.entries[1].key = sstr("no");
+    m.bool_map.entries[1].value = false;
+
+    sstr_t mout = sstr_new();
+    ASSERT_EQ(json_marshal_MapAllTypesStruct(&m, mout), 0);
+    EXPECT_EQ(strstr(sstr_cstr(mout), ",,"), nullptr)
+        << "Unexpected double comma in map marshal: " << sstr_cstr(mout);
+    EXPECT_NE(strstr(sstr_cstr(mout), "\"yes\":true,\"no\":false"), nullptr)
+        << "Expected true/false in bool_map, got: " << sstr_cstr(mout);
+
+    struct MapAllTypesStruct m2;
+    MapAllTypesStruct_init(&m2);
+    ASSERT_EQ(json_unmarshal_MapAllTypesStruct(mout, &m2), 0);
+    ASSERT_EQ(m2.bool_map.len, 2);
+    EXPECT_TRUE(m2.bool_map.entries[0].value);
+    EXPECT_FALSE(m2.bool_map.entries[1].value);
+
+    sstr_free(mout);
+    MapAllTypesStruct_clear(&m);
+    MapAllTypesStruct_clear(&m2);
+}
+
+TEST(JsonOneofPrettyPrint, IndentationNoBlankLines) {
+    struct Drawing d;
+    Drawing_init(&d);
+    d.name = sstr("canvas");
+    d.shape.tag = Shape_circle;
+    Circle_init(&d.shape.value.circle);
+    d.shape.value.circle.radius = 5.5f;
+
+    sstr_t out = sstr_new();
+    ASSERT_EQ(json_marshal_indent_Drawing(&d, 2, 0, out), 0);
+    EXPECT_EQ(strstr(sstr_cstr(out), "\n\n"), nullptr)
+        << "Unexpected blank line in pretty-printed oneof:\n" << sstr_cstr(out);
+
+    struct Drawing d2;
+    Drawing_init(&d2);
+    ASSERT_EQ(json_unmarshal_Drawing(out, &d2), 0);
+    EXPECT_EQ(d2.shape.tag, Shape_circle);
+    EXPECT_FLOAT_EQ(d2.shape.value.circle.radius, 5.5f);
+
+    sstr_free(out);
+    Drawing_clear(&d);
+    Drawing_clear(&d2);
+}
+
+TEST(JsonDeepSelective, PreservesUnselectedNestedFields) {
+    struct NestedStruct ns;
+    NestedStruct_init(&ns);
+    ns.id = 10;
+    ns.name = sstr("orig");
+    ns.embedded.int_val = 777;
+    ns.embedded.long_val = 1;
+    ns.embedded.sstr_val = sstr("keep_me");
+
+    uint64_t top_mask[NestedStruct_FIELD_MASK_WORD_COUNT] = {0};
+    JSON_GEN_C_FIELD_MASK_SET(top_mask, NestedStruct_FIELD_embedded);
+
+    uint64_t sub_mask[TestStruct_FIELD_MASK_WORD_COUNT] = {0};
+    JSON_GEN_C_FIELD_MASK_SET(sub_mask, TestStruct_FIELD_long_val);
+
+    struct json_nested_mask nested[1] = {
+        {NestedStruct_FIELD_embedded, sub_mask, TestStruct_FIELD_MASK_WORD_COUNT, NULL, 0}
+    };
+
+    sstr_t in = sstr("{\"id\":99,\"name\":\"changed\",\"embedded\":{\"int_val\":1,\"long_val\":888,\"sstr_val\":\"wipe\"}}");
+    ASSERT_EQ(json_unmarshal_selected_NestedStruct_deep(
+                  in, &ns, top_mask, NestedStruct_FIELD_MASK_WORD_COUNT, nested, 1),
+              0);
+
+    EXPECT_EQ(ns.id, 10);
+    EXPECT_STREQ(sstr_cstr(ns.name), "orig");
+    EXPECT_EQ(ns.embedded.int_val, 777);
+    EXPECT_EQ(ns.embedded.long_val, 888);
+    EXPECT_STREQ(sstr_cstr(ns.embedded.sstr_val), "keep_me");
+
+    sstr_free(in);
+    NestedStruct_clear(&ns);
 }

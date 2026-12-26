@@ -1,8 +1,7 @@
-
 /*
 TOKEN_STRING = "([^"] | \")*"
-TOKEN_INT = [0-9]+
-TOKEN_FLOAT = [0-9]*\.[0-9]+
+TOKEN_INT = -?(0|[1-9][0-9]*)
+TOKEN_FLOAT = -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
 TOKEN_TRUE = true
 TOKEN_FALSE = false
 TOKEN_NULL = null
@@ -81,6 +80,17 @@ struct json_nested_mask {
 };
 #endif
 
+#ifndef JSON_GEN_C_ERROR_DEFINED
+#define JSON_GEN_C_ERROR_DEFINED
+struct json_error {
+    int code;
+    int line;
+    int col;
+    long offset;
+    char message[256];
+};
+#endif
+
 struct json_parse_param {
     void* instance_ptr;
     int in_array;
@@ -102,6 +112,10 @@ struct json_pos {
 
 static int json_next_token_(sstr_t content, struct json_pos* pos, sstr_t txt);
 static int json_next_token(sstr_t content, struct json_pos* pos, sstr_t txt);
+static int json_check_trailing_eof(sstr_t content, struct json_pos* pos,
+                                   sstr_t txt);
+static void json_fill_error(struct json_error* err, int code,
+                            const struct json_pos* pos, sstr_t txt);
 static int json_unmarshal_struct_internal(sstr_t content, struct json_pos* pos,
                                           struct json_parse_param* param,
                                           sstr_t txt);
@@ -181,19 +195,47 @@ static int json_unmarshal_ignore_value(sstr_t content, struct json_pos* pos,
 int json_marshal_array_indent_int(int* obj, int len, int indent, int curindent,
                                   sstr_t out) {
     int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
     sstr_append_of(out, "[", 1);
     sstr_append_of_if(out, "\n", 1, indent);
     curindent += indent;
     for (i = 0; i < len; i++) {
-        sstr_append_indent(out, curindent);
-        sstr_printf_append(out, "%d", obj[i]);
+        sstr_append_indent(out, (size_t)curindent);
+        sstr_append_int_str(out, obj[i]);
         if (i != len - 1) {
             sstr_append_of(out, ",", 1);
         }
         sstr_append_of_if(out, "\n", 1, indent);
     }
     curindent -= indent;
-    sstr_append_indent(out, curindent);
+    sstr_append_indent(out, (size_t)curindent);
+    sstr_append_of(out, "]", 1);
+    return 0;
+}
+
+int json_marshal_array_indent_bool(int* obj, int len, int indent, int curindent,
+                                   sstr_t out) {
+    int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
+    sstr_append_of(out, "[", 1);
+    sstr_append_of_if(out, "\n", 1, indent);
+    curindent += indent;
+    for (i = 0; i < len; i++) {
+        sstr_append_indent(out, (size_t)curindent);
+        if (obj[i]) {
+            sstr_append_of(out, "true", 4);
+        } else {
+            sstr_append_of(out, "false", 5);
+        }
+        if (i != len - 1) {
+            sstr_append_of(out, ",", 1);
+        }
+        sstr_append_of_if(out, "\n", 1, indent);
+    }
+    curindent -= indent;
+    sstr_append_indent(out, (size_t)curindent);
     sstr_append_of(out, "]", 1);
     return 0;
 }
@@ -201,19 +243,21 @@ int json_marshal_array_indent_int(int* obj, int len, int indent, int curindent,
 int json_marshal_array_indent_long(long* obj, int len, int indent,
                                    int curindent, sstr_t out) {
     int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
     sstr_append_of(out, "[", 1);
     sstr_append_of_if(out, "\n", 1, indent);
     curindent += indent;
     for (i = 0; i < len; i++) {
-        sstr_append_indent(out, curindent);
-        sstr_printf_append(out, "%l", obj[i]);
+        sstr_append_indent(out, (size_t)curindent);
+        sstr_append_long_str(out, obj[i]);
         if (i != len - 1) {
             sstr_append_of(out, ",", 1);
         }
         sstr_append_of_if(out, "\n", 1, indent);
     }
     curindent -= indent;
-    sstr_append_indent(out, curindent);
+    sstr_append_indent(out, (size_t)curindent);
     sstr_append_of(out, "]", 1);
     return 0;
 }
@@ -221,11 +265,13 @@ int json_marshal_array_indent_long(long* obj, int len, int indent,
 int json_marshal_array_indent_float(float* obj, int len, int indent,
                                     int curindent, sstr_t out) {
     int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
     sstr_append_of(out, "[", 1);
     sstr_append_of_if(out, "\n", 1, indent);
     curindent += indent;
     for (i = 0; i < len; i++) {
-        sstr_append_indent(out, curindent);
+        sstr_append_indent(out, (size_t)curindent);
         sstr_append_float_str(out, obj[i], -1);
         if (i != len - 1) {
             sstr_append_of(out, ",", 1);
@@ -233,7 +279,7 @@ int json_marshal_array_indent_float(float* obj, int len, int indent,
         sstr_append_of_if(out, "\n", 1, indent);
     }
     curindent -= indent;
-    sstr_append_indent(out, curindent);
+    sstr_append_indent(out, (size_t)curindent);
     sstr_append_of(out, "]", 1);
     return 0;
 }
@@ -241,11 +287,13 @@ int json_marshal_array_indent_float(float* obj, int len, int indent,
 int json_marshal_array_indent_double(double* obj, int len, int indent,
                                      int curindent, sstr_t out) {
     int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
     sstr_append_of(out, "[", 1);
     sstr_append_of_if(out, "\n", 1, indent);
     curindent += indent;
     for (i = 0; i < len; i++) {
-        sstr_append_indent(out, curindent);
+        sstr_append_indent(out, (size_t)curindent);
         sstr_append_double_str(out, obj[i], -1);
         if (i != len - 1) {
             sstr_append_of(out, ",", 1);
@@ -253,7 +301,7 @@ int json_marshal_array_indent_double(double* obj, int len, int indent,
         sstr_append_of_if(out, "\n", 1, indent);
     }
     curindent -= indent;
-    sstr_append_indent(out, curindent);
+    sstr_append_indent(out, (size_t)curindent);
     sstr_append_of(out, "]", 1);
     return 0;
 }
@@ -261,21 +309,23 @@ int json_marshal_array_indent_double(double* obj, int len, int indent,
 int json_marshal_array_indent_sstr_t(sstr_t* obj, int len, int indent,
                                      int curindent, sstr_t out) {
     int i;
+    if (indent < 0) indent = 0;
+    if (curindent < 0) curindent = 0;
     sstr_append_of(out, "[", 1);
     sstr_append_of_if(out, "\n", 1, indent);
     curindent += indent;
     for (i = 0; i < len; i++) {
-        sstr_append_indent(out, curindent);
-        sstr_append_cstr(out, "\"");
+        sstr_append_indent(out, (size_t)curindent);
+        sstr_append_of(out, "\"", 1);
         sstr_json_escape_string_append(out, obj[i]);
-        sstr_append_cstr(out, "\"");
+        sstr_append_of(out, "\"", 1);
         if (i != len - 1) {
             sstr_append_of(out, ",", 1);
         }
         sstr_append_of_if(out, "\n", 1, indent);
     }
     curindent -= indent;
-    sstr_append_indent(out, curindent);
+    sstr_append_indent(out, (size_t)curindent);
     sstr_append_of(out, "]", 1);
     return 0;
 }
@@ -284,11 +334,13 @@ int json_marshal_array_indent_sstr_t(sstr_t* obj, int len, int indent,
 int json_marshal_array_indent_##TYPE(TYPE* obj, int len, int indent,           \
                                      int curindent, sstr_t out) {              \
     int i;                                                                     \
+    if (indent < 0) indent = 0;                                                \
+    if (curindent < 0) curindent = 0;                                          \
     sstr_append_of(out, "[", 1);                                               \
     sstr_append_of_if(out, "\n", 1, indent);                                   \
     curindent += indent;                                                        \
     for (i = 0; i < len; i++) {                                                \
-        sstr_append_indent(out, curindent);                                     \
+        sstr_append_indent(out, (size_t)curindent);                            \
         APPEND_FN(out, (CAST)obj[i]);                                          \
         if (i != len - 1) {                                                    \
             sstr_append_of(out, ",", 1);                                       \
@@ -296,7 +348,7 @@ int json_marshal_array_indent_##TYPE(TYPE* obj, int len, int indent,           \
         sstr_append_of_if(out, "\n", 1, indent);                               \
     }                                                                          \
     curindent -= indent;                                                        \
-    sstr_append_indent(out, curindent);                                         \
+    sstr_append_indent(out, (size_t)curindent);                                \
     sstr_append_of(out, "]", 1);                                               \
     return 0;                                                                  \
 }
@@ -304,7 +356,7 @@ int json_marshal_array_indent_##TYPE(TYPE* obj, int len, int indent,           \
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(int8_t, sstr_append_int_str, int)
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(int16_t, sstr_append_int_str, int)
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(int32_t, sstr_append_int_str, int)
-DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(int64_t, sstr_append_long_str, long)
+DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(int64_t, sstr_append_int64_str, int64_t)
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(uint8_t, sstr_append_int_str, int)
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(uint16_t, sstr_append_int_str, int)
 DEFINE_MARSHAL_ARRAY_INDENT_INTTYPE(uint32_t, sstr_append_uint32_str, uint32_t)
