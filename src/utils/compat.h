@@ -12,6 +12,9 @@
 #ifndef COMPAT_H
 #define COMPAT_H
 
+#include <stdlib.h>
+#include <string.h>
+
 #ifdef _WIN32
 
 /* ---- Windows ---- */
@@ -39,7 +42,6 @@ static inline void compat_mutex_destroy(compat_mutex_t *m) {
 
 #define compat_isatty(fd)   _isatty(fd)
 #define compat_fileno(f)    _fileno(f)
-#define compat_strdup(s)    _strdup(s)
 
 #else
 
@@ -64,12 +66,24 @@ static inline void compat_mutex_destroy(compat_mutex_t *m) {
 
 #define compat_isatty(fd)   isatty(fd)
 #define compat_fileno(f)    fileno(f)
-#define compat_strdup(s)    strdup(s)
 
 #endif /* _WIN32 */
 
+static inline char *compat_strdup(const char *s) {
+    if (s == NULL) return NULL;
+    size_t len = strlen(s) + 1;
+    char *copy = (char *)malloc(len);
+    if (copy != NULL) {
+        memcpy(copy, s, len);
+    }
+    return copy;
+}
+
 /* Path separator detection: true for '/' on all platforms, also '\' on Windows */
 static inline int compat_is_path_sep(char c) {
+#include <stdlib.h>
+#include <string.h>
+
 #ifdef _WIN32
     return c == '/' || c == '\\';
 #else

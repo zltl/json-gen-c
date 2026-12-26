@@ -34,12 +34,33 @@ struct diag_engine *diag_engine_new(const char *filename, const char *source,
     if (engine == NULL) {
         return NULL;
     }
-    engine->filename = filename;
-    engine->source = source;
-    engine->source_len = source_len;
+    if (filename != NULL) {
+        engine->owned_filename = compat_strdup(filename);
+        if (engine->owned_filename == NULL) {
+            free(engine);
+            return NULL;
+        }
+        engine->filename = engine->owned_filename;
+    }
+    if (source != NULL && source_len >= 0) {
+        engine->owned_source = (char *)malloc((size_t)source_len + 1);
+        if (engine->owned_source == NULL) {
+            free(engine->owned_filename);
+            free(engine);
+            return NULL;
+        }
+        if (source_len > 0) {
+            memcpy(engine->owned_source, source, (size_t)source_len);
+        }
+        engine->owned_source[source_len] = '\0';
+        engine->source = engine->owned_source;
+        engine->source_len = source_len;
+    }
     engine->entries = (struct diag_entry *)calloc(
         DIAG_INITIAL_CAPACITY, sizeof(struct diag_entry));
     if (engine->entries == NULL) {
+        free(engine->owned_source);
+        free(engine->owned_filename);
         free(engine);
         return NULL;
     }
@@ -57,6 +78,8 @@ void diag_engine_free(struct diag_engine *engine) {
         free(engine->entries[i].message);
     }
     free(engine->entries);
+    free(engine->owned_source);
+    free(engine->owned_filename);
     free(engine);
 }
 
@@ -158,8 +181,9 @@ static const char *severity_color(enum diag_severity sev) {
 }
 
 void diag_print_all(struct diag_engine *engine, FILE *stream) {
-    if (engine == NULL || engine->count == 0) return;
+    if (engine == NULL || stream == NULL || engine->count == 0) return;
 
+    const char *fname = engine->filename ? engine->filename : "<schema>";
     int use_color = compat_isatty(compat_fileno(stream));
 
     for (int i = 0; i < engine->count; i++) {
@@ -168,12 +192,12 @@ void diag_print_all(struct diag_engine *engine, FILE *stream) {
         /* Line 1: filename:line:col: severity: message */
         if (use_color) {
             fprintf(stream, "%s%s:%d:%d: %s%s: %s%s%s\n",
-                    ANSI_BOLD, engine->filename, e->line, e->col,
+                    ANSI_BOLD, fname, e->line, e->col,
                     severity_color(e->severity), severity_str(e->severity),
                     ANSI_RESET ANSI_BOLD, e->message, ANSI_RESET);
         } else {
             fprintf(stream, "%s:%d:%d: %s: %s\n",
-                    engine->filename, e->line, e->col,
+                    fname, e->line, e->col,
                     severity_str(e->severity), e->message);
         }
 
@@ -208,15 +232,16 @@ void diag_print_all(struct diag_engine *engine, FILE *stream) {
     }
 
     /* Summary line */
-    if (engine->error_count > 0 || engine->warning_count > 0) {
-        fprintf(stream, "%d error%s",
+    if (engine->error_count > 0 && engine->warning_count > 0) {
+        fprintf(stream, "%d error%s and %d warning%s generated.\n",
+                engine->error_count, engine->error_count != 1 ? "s" : "",
+                engine->warning_count, engine->warning_count != 1 ? "s" : "");
+    } else if (engine->error_count > 0) {
+        fprintf(stream, "%d error%s generated.\n",
                 engine->error_count, engine->error_count != 1 ? "s" : "");
-        if (engine->warning_count > 0) {
-            fprintf(stream, " and %d warning%s",
-                    engine->warning_count,
-                    engine->warning_count != 1 ? "s" : "");
-        }
-        fprintf(stream, " generated.\n");
+    } else if (engine->warning_count > 0) {
+        fprintf(stream, "%d warning%s generated.\n",
+                engine->warning_count, engine->warning_count != 1 ? "s" : "");
     }
 }
 

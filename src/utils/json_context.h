@@ -9,6 +9,10 @@
 #include <stdint.h>
 #include "utils/compat.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Field offset item structure for JSON parsing
  */
@@ -72,5 +76,9 @@ extern struct json_field_offset_item* json_context_find_field(
     struct json_context* ctx,
     const char* struct_name,
     const char* field_name);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* JSON_CONTEXT_H */

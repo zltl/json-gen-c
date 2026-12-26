@@ -33,6 +33,9 @@ static int match_long(int argc, char *const argv[], const struct option *longopt
     const char *eq = strchr(arg, '=');
 
     arglen = eq ? (size_t)(eq - arg) : strlen(arg);
+    if (arglen == 0) {
+        return -1;
+    }
 
     for (i = 0; longopts[i].name; i++) {
         if (strncmp(arg, longopts[i].name, arglen) == 0) {
@@ -93,7 +96,13 @@ int getopt_long_only(int argc, char *const argv[], const char *optstring,
                      const struct option *longopts, int *longindex) {
     const char *cur;
 
+    static int last_optind = 1;
     optarg = NULL;
+
+    if (optind <= 1 && last_optind > 1) {
+        optpos = 0;
+    }
+    last_optind = optind;
 
     if (optind >= argc || argv[optind] == NULL)
         return -1;
@@ -107,18 +116,30 @@ int getopt_long_only(int argc, char *const argv[], const char *optstring,
     /* "--" stops processing */
     if (cur[1] == '-' && cur[2] == '\0') {
         optind++;
+        optpos = 0;
         return -1;
     }
 
     /* Try long option first (single dash for getopt_long_only) */
     if (longopts) {
         const char *longarg = cur + 1;
-        if (cur[1] == '-')
+        int is_double_dash = (cur[1] == '-');
+        if (is_double_dash)
             longarg = cur + 2;
 
         int ret = match_long(argc, argv, longopts, longindex, longarg);
-        if (ret != -1)
+        if (ret != -1) {
+            optpos = 0;
             return ret;
+        }
+        /* Unknown --option should not fall back to short options */
+        if (is_double_dash) {
+            if (opterr)
+                fprintf(stderr, "%s: unrecognized option '%s'\n", argv[0], cur);
+            optind++;
+            optpos = 0;
+            return '?';
+        }
     }
 
     /* Fall back to short option */

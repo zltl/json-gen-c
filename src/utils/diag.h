@@ -43,8 +43,10 @@ struct diag_entry {
 /** Diagnostic engine — accumulates diagnostics for later printing */
 struct diag_engine {
     const char *filename;
-    const char *source;        /* source content (not owned) */
+    const char *source;        /* source content (owned copy when non-NULL) */
     long source_len;
+    char *owned_filename;
+    char *owned_source;
     struct diag_entry *entries;
     int count;
     int capacity;
@@ -55,8 +57,8 @@ struct diag_engine {
 
 /**
  * @brief Create a new diagnostic engine.
- * @param filename Source filename (not owned, must outlive engine)
- * @param source Source content string (not owned)
+ * @param filename Source filename (copied internally)
+ * @param source Source content string (copied internally)
  * @param source_len Length of source content
  * @return Pointer to new engine, or NULL on allocation failure
  */

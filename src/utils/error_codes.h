@@ -6,6 +6,10 @@
 #ifndef ERROR_CODES_H
 #define ERROR_CODES_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Error codes for json-gen-c operations
  */
@@ -29,5 +33,9 @@ typedef enum {
  * @return Human-readable error message
  */
 extern const char* json_gen_error_string(json_gen_error_t error_code);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* ERROR_CODES_H */

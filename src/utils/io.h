@@ -30,6 +30,14 @@ extern int read_file(const char* filename, sstr_t content);
  */
 extern int write_file(const char* filename, sstr_t content);
 
+/**
+ * @brief Ensure a directory (and any missing parent directories) exists.
+ *
+ * @param dirpath path to create.
+ * @return 0 on success (or if directory already exists), -1 on error.
+ */
+extern int ensure_dir(const char* dirpath);
+
 #ifdef __cplusplus
 }
 #endif

@@ -149,7 +149,7 @@ extern char* sstr_cstr(sstr_t s);
  * @param s sstr_t instance to get length of.
  * @return size_t The number of bytes of \a s.
  */
-#define sstr_length(s) ((struct sstr_s*)s)->length
+#define sstr_length(s) (((struct sstr_s*)(s))->length)
 
 /**
  * @brief Compare \a a and \a b
@@ -332,6 +332,13 @@ extern int sstr_parse_int(sstr_t* s, int* v);
  * @param l the long value to convert and append.
  */
 extern void sstr_append_long_str(sstr_t s, long l);
+
+/**
+ * @brief Append the decimal string representation of an int64_t to a string.
+ * @param s the sstr_t to append to.
+ * @param l the int64_t value to convert and append.
+ */
+extern void sstr_append_int64_str(sstr_t s, int64_t l);
 
 /**
  * @brief Append the decimal string representation of a uint32_t to a string.

@@ -37,11 +37,6 @@
          : (SSTR(s)->type == SSTR_TYPE_LONG ? (SSTR(s)->un.long_str.data) \
                                             : (SSTR(s)->un.ref_str.data)))
 
-static int sstr_size_to_int(size_t value) {
-    assert(value <= (size_t)INT_MAX);
-    return (int)value;
-}
-
 static void char_to_hex(unsigned char c, unsigned char* buf, bool cap) {
     static const unsigned char hex[] = "0123456789abcdef";
     static const unsigned char HEX[] = "0123456789ABCDEF";
@@ -55,8 +50,22 @@ static void char_to_hex(unsigned char c, unsigned char* buf, bool cap) {
     }
 }
 
-sstr_t sstr_new() {
+static size_t sstr_grow_capacity(size_t current_cap, size_t needed) {
+    size_t cap = current_cap > 0 ? current_cap : CAP_ADD_DELTA;
+    while (cap < needed) {
+        if (cap > (SIZE_MAX / 2)) {
+            return needed;
+        }
+        cap *= 2;
+    }
+    return cap;
+}
+
+sstr_t sstr_new(void) {
     STR* s = (STR*)JGENC_MALLOC(sizeof(STR));
+    if (s == NULL) {
+        return NULL;
+    }
     memset(s, 0, sizeof(STR));
     return s;
 }
@@ -73,14 +82,28 @@ void sstr_free(sstr_t s) {
 }
 
 sstr_t sstr_of(const void* data, size_t length) {
+    if (length == SIZE_MAX) {
+        return NULL;
+    }
     STR* s = (STR*)sstr_new();
+    if (s == NULL) {
+        return NULL;
+    }
     if (length <= SHORT_STR_CAPACITY) {
-        memcpy(s->un.short_str, data, length);
+        if (length > 0 && data != NULL) {
+            memcpy(s->un.short_str, data, length);
+        }
         s->un.short_str[length] = '\0';
         s->type = SSTR_TYPE_SHORT;
     } else {
         s->un.long_str.data = (char*)JGENC_MALLOC(length + 1);
-        memcpy(s->un.long_str.data, data, length);
+        if (s->un.long_str.data == NULL) {
+            JGENC_FREE(s);
+            return NULL;
+        }
+        if (data != NULL) {
+            memcpy(s->un.long_str.data, data, length);
+        }
         s->un.long_str.capacity = length;
         s->un.long_str.data[length] = '\0';
         s->type = SSTR_TYPE_LONG;
@@ -91,15 +114,28 @@ sstr_t sstr_of(const void* data, size_t length) {
 
 sstr_t sstr_ref(const void* data, size_t length) {
     STR* s = (STR*)sstr_new();
+    if (s == NULL) {
+        return NULL;
+    }
     s->un.ref_str.data = (char*)data;
     s->length = length;
     s->type = SSTR_TYPE_REF;
     return s;
 }
 
-sstr_t sstr(const char* cstr) { return sstr_of(cstr, strlen(cstr)); }
+sstr_t sstr(const char* cstr) {
+    if (cstr == NULL) {
+        return sstr_new();
+    }
+    return sstr_of(cstr, strlen(cstr));
+}
 
-char* sstr_cstr(sstr_t s) { return STR_PTR(s); }
+char* sstr_cstr(sstr_t s) {
+    if (s == NULL) {
+        return NULL;
+    }
+    return STR_PTR(s);
+}
 
 int sstr_compare(sstr_t a, sstr_t b) {
     if (a == NULL && b == NULL) {
@@ -112,151 +148,225 @@ int sstr_compare(sstr_t a, sstr_t b) {
         return 1;
     }
     size_t alen = sstr_length(a), blen = sstr_length(b);
-    size_t minlen = alen;
-    if (minlen > blen) {
-        minlen = blen;
-    }
+    size_t minlen = alen < blen ? alen : blen;
 
-    int c = memcmp(STR_PTR(a), STR_PTR(b), minlen);
-    if (c != 0) {
-        return c;
+    if (minlen > 0) {
+        int c = memcmp(STR_PTR(a), STR_PTR(b), minlen);
+        if (c != 0) {
+            return c;
+        }
     }
     if (alen == blen) return 0;
     return alen > blen ? 1 : -1;
 }
 
 int sstr_compare_c(sstr_t a, const char* b) {
-    size_t alen = sstr_length(a), blen = strlen(b);
-    size_t minlen = alen;
-    if (minlen > blen) {
-        minlen = blen;
+    if (a == NULL && b == NULL) {
+        return 0;
     }
+    if (a == NULL) {
+        return -1;
+    }
+    if (b == NULL) {
+        return 1;
+    }
+    size_t alen = sstr_length(a), blen = strlen(b);
+    size_t minlen = alen < blen ? alen : blen;
 
-    int c = memcmp(STR_PTR(a), b, minlen);
-    if (c != 0) {
-        return c;
+    if (minlen > 0) {
+        int c = memcmp(STR_PTR(a), b, minlen);
+        if (c != 0) {
+            return c;
+        }
     }
     if (alen == blen) return 0;
     return alen > blen ? 1 : -1;
 }
 
 void sstr_append_zero(sstr_t s, size_t length) {
+    if (s == NULL || length == 0) {
+        return;
+    }
     STR* ss = (STR*)s;
 
     assert(ss->type != SSTR_TYPE_REF);
+    if (length > SIZE_MAX - ss->length - 1) {
+        return;
+    }
+    size_t newlen = ss->length + length;
 
     if (ss->type == SSTR_TYPE_SHORT) {
-        if (ss->length + length <= SHORT_STR_CAPACITY) {
+        if (newlen <= SHORT_STR_CAPACITY) {
             memset(ss->un.short_str + ss->length, 0, length + 1);
-            ss->length += length;
+            ss->length = newlen;
             return;
         } else {
-            char* ldata =
-                (char*)JGENC_MALLOC(length + ss->length + CAP_ADD_DELTA + 1);
+            size_t newcap = sstr_grow_capacity(0, newlen);
+            if (newcap == SIZE_MAX) {
+                return;
+            }
+            char* ldata = (char*)JGENC_MALLOC(newcap + 1);
+            if (ldata == NULL) {
+                return;
+            }
             memcpy(ldata, ss->un.short_str, ss->length);
             memset(ldata + ss->length, 0, length + 1);
             ss->un.long_str.data = ldata;
-            ss->un.long_str.capacity = length + ss->length + CAP_ADD_DELTA;
-            ss->length += length;
+            ss->un.long_str.capacity = newcap;
+            ss->length = newlen;
             ss->type = SSTR_TYPE_LONG;
             return;
         }
     } else {
-        if (ss->un.long_str.capacity - ss->length > length) {
+        if (ss->un.long_str.capacity >= newlen) {
             memset(ss->un.long_str.data + ss->length, 0, length + 1);
-            ss->length += length;
+            ss->length = newlen;
             return;
         } else {
-            ss->un.long_str.data = (char*)JGENC_REALLOC(
-                STR_PTR(s), length + ss->length + CAP_ADD_DELTA + 1);
-            ss->un.long_str.capacity = length + ss->length + CAP_ADD_DELTA + 1;
+            size_t newcap = sstr_grow_capacity(ss->un.long_str.capacity, newlen);
+            if (newcap == SIZE_MAX) {
+                return;
+            }
+            char* ldata = (char*)JGENC_REALLOC(ss->un.long_str.data, newcap + 1);
+            if (ldata == NULL) {
+                return;
+            }
+            ss->un.long_str.data = ldata;
+            ss->un.long_str.capacity = newcap;
             memset(ss->un.long_str.data + ss->length, 0, length + 1);
-            ss->length += length;
+            ss->length = newlen;
             return;
         }
     }
 }
 
 void sstr_append_of(sstr_t s, const void* data, size_t length) {
+    if (s == NULL || data == NULL || length == 0) {
+        return;
+    }
     STR* ss = (STR*)s;
     size_t oldlen = ss->length;
+    if (length > SIZE_MAX - oldlen - 1) {
+        return;
+    }
     size_t newlen = oldlen + length;
 
     assert(ss->type != SSTR_TYPE_REF);
 
     if (ss->type == SSTR_TYPE_SHORT) {
         if (newlen <= SHORT_STR_CAPACITY) {
-            memcpy(ss->un.short_str + oldlen, data, length);
+            memmove(ss->un.short_str + oldlen, data, length);
             ss->length = newlen;
             ss->un.short_str[newlen] = '\0';
             return;
         }
         /* Promote SHORT → LONG */
-        char* ldata =
-            (char*)JGENC_MALLOC(newlen + CAP_ADD_DELTA + 1);
+        size_t newcap = sstr_grow_capacity(0, newlen);
+        if (newcap == SIZE_MAX) {
+            return;
+        }
+        char* ldata = (char*)JGENC_MALLOC(newcap + 1);
+        if (ldata == NULL) {
+            return;
+        }
         memcpy(ldata, ss->un.short_str, oldlen);
         memcpy(ldata + oldlen, data, length);
         ldata[newlen] = '\0';
         ss->un.long_str.data = ldata;
-        ss->un.long_str.capacity = newlen + CAP_ADD_DELTA;
+        ss->un.long_str.capacity = newcap;
         ss->length = newlen;
         ss->type = SSTR_TYPE_LONG;
         return;
     }
     /* LONG type */
-    if (ss->un.long_str.capacity - oldlen > length) {
-        memcpy(ss->un.long_str.data + oldlen, data, length);
+    const char* src = (const char*)data;
+    const char* cur = ss->un.long_str.data;
+    int aliases_self = (cur != NULL && src >= cur &&
+                        src <= cur + ss->un.long_str.capacity);
+    ptrdiff_t alias_offset = aliases_self ? (src - cur) : 0;
+
+    if (ss->un.long_str.capacity >= newlen) {
+        memmove(ss->un.long_str.data + oldlen, data, length);
         ss->length = newlen;
         ss->un.long_str.data[newlen] = '\0';
         return;
     }
-    ss->un.long_str.data = (char*)JGENC_REALLOC(
-        ss->un.long_str.data, newlen + CAP_ADD_DELTA + 1);
-    ss->un.long_str.capacity = newlen + CAP_ADD_DELTA + 1;
-    memcpy(ss->un.long_str.data + oldlen, data, length);
+    size_t newcap = sstr_grow_capacity(ss->un.long_str.capacity, newlen);
+    if (newcap == SIZE_MAX) {
+        return;
+    }
+    char* ldata = (char*)JGENC_REALLOC(ss->un.long_str.data, newcap + 1);
+    if (ldata == NULL) {
+        return;
+    }
+    ss->un.long_str.data = ldata;
+    ss->un.long_str.capacity = newcap;
+    if (aliases_self) {
+        memmove(ldata + oldlen, ldata + alias_offset, length);
+    } else {
+        memcpy(ldata + oldlen, data, length);
+    }
     ss->length = newlen;
     ss->un.long_str.data[newlen] = '\0';
 }
 
 void sstr_append(sstr_t dst, sstr_t src) {
+    if (dst == NULL || src == NULL) {
+        return;
+    }
     sstr_append_of(dst, STR_PTR(src), sstr_length(src));
 }
 
 void sstr_append_cstr(sstr_t dst, const char* src) {
+    if (dst == NULL || src == NULL) {
+        return;
+    }
     sstr_append_of(dst, src, strlen(src));
 }
 
-sstr_t sstr_dup(sstr_t s) { return sstr_of(STR_PTR(s), sstr_length(s)); }
+sstr_t sstr_dup(sstr_t s) {
+    if (s == NULL) {
+        return NULL;
+    }
+    return sstr_of(STR_PTR(s), sstr_length(s));
+}
 
 sstr_t sstr_substr(sstr_t s, size_t index, size_t len) {
+    if (s == NULL) {
+        return sstr_new();
+    }
     size_t minlen = len;
     size_t str_len = sstr_length(s);
     if (index > str_len) {
         return sstr_new();
     }
-    if (index + minlen > str_len) {
+    if (minlen > str_len - index) {
         minlen = str_len - index;
     }
     return sstr_of(STR_PTR(s) + index, minlen);
 }
 
 void sstr_clear(sstr_t s) {
+    if (s == NULL) {
+        return;
+    }
     STR* ss = (STR*)s;
 
     switch (ss->type) {
         case SSTR_TYPE_REF:
             ss->length = 0;
-            ss->un.ref_str.data = NULL;
+            ss->type = SSTR_TYPE_SHORT;
+            ss->un.short_str[0] = '\0';
             break;
         case SSTR_TYPE_SHORT:
             ss->length = 0;
-            ss->un.short_str[0] = 0;
+            ss->un.short_str[0] = '\0';
             break;
         case SSTR_TYPE_LONG:
-            ss->length = 0;
             JGENC_FREE(ss->un.long_str.data);
-            ss->un.long_str.data = NULL;
-            ss->un.long_str.capacity = 0;
+            ss->length = 0;
+            ss->type = SSTR_TYPE_SHORT;
+            ss->un.short_str[0] = '\0';
             break;
     }
 }
@@ -294,7 +404,6 @@ sstr_t sstr_vslprintf(const char* fmt, va_list args) {
 
 sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
     unsigned char *p, zero;
-    int d;
     double f;
     size_t slen;
     size_t i;
@@ -357,16 +466,30 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
 
                         break;
 
-                    case '*':
-                        slen = va_arg(args, size_t);
+                    case '*': {
+                        int star_len = va_arg(args, int);
+                        slen = star_len > 0 ? (size_t)star_len : 0;
                         fmt++;
                         continue;
+                    }
 
                     default:
                         break;
                 }
 
                 break;
+            }
+
+            /* If %u/%x/%X wasn't followed by an integer length/type specifier
+             * (e.g. "%x%d" or "%u "), print the unsigned int first without
+             * consuming the next format specifier or character. */
+            if (df_d && *fmt != 'd' && *fmt != 'l' && *fmt != 'z' &&
+                *fmt != 'D' && *fmt != 'L' && *fmt != 'S') {
+                ui64 = (uint64_t)va_arg(args, unsigned int);
+                ptmp = sstr_sprintf_num(tmp, tmp + sizeof(tmp), ui64, zero,
+                                        hex, width);
+                sstr_append_of(buf, tmp, ptmp - tmp);
+                continue;
             }
 
             switch (*fmt) {
@@ -415,9 +538,9 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
 
                 case 'z':
                     if (sign) {
-                        i64 = (int64_t)va_arg(args, long);
+                        i64 = (int64_t)va_arg(args, ptrdiff_t);
                     } else {
-                        ui64 = (uint64_t)va_arg(args, unsigned long);
+                        ui64 = (uint64_t)va_arg(args, size_t);
                     }
                     df_d = 0;
                     break;
@@ -458,26 +581,54 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
                     df_d = 0;
                     break;
 
-                case 'f':
+                case 'f': {
                     f = va_arg(args, double);
+                    uint64_t fbits = 0;
+                    memcpy(&fbits, &f, sizeof(fbits));
+                    if ((fbits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) {
+                        if ((fbits & 0x000fffffffffffffULL) != 0) {
+                            sstr_append_of(buf, "nan", 3);
+                        } else if (fbits & 0x8000000000000000ULL) {
+                            sstr_append_of(buf, "-inf", 4);
+                        } else {
+                            sstr_append_of(buf, "inf", 3);
+                        }
+                        fmt++;
+                        continue;
+                    }
 
                     if (f < 0) {
                         sstr_append_of(buf, "-", 1);
                         f = -f;
                     }
 
-                    ui64 = (int64_t)f;
-                    frac = 0;
+                    if (f >= 9223372036854774784.0) {
+                        char fbuf[64];
+                        int flen = snprintf(fbuf, sizeof(fbuf), "%.17g", f);
+                        if (flen > 0 && flen < (int)sizeof(fbuf)) {
+                            sstr_append_of(buf, fbuf, (size_t)flen);
+                        }
+                        fmt++;
+                        continue;
+                    }
 
-                    if (frac_width) {
+                    if (frac_width > 18) {
+                        frac_width = 18;
+                    }
+
+                    if (frac_width == 0) {
+                        ui64 = (uint64_t)(f + 0.5);
+                        frac = 0;
+                    } else {
+                        ui64 = (uint64_t)f;
                         scale = 1;
                         for (n = frac_width; n; n--) {
                             scale *= 10;
                         }
 
-                        frac = (uint64_t)((f - (double)ui64) * scale + 0.5);
+                        frac = (uint64_t)((f - (double)ui64) * (double)scale + 0.5);
 
-                        if (frac == scale) {
+                        if (frac >= scale) {
                             ui64++;
                             frac = 0;
                         }
@@ -488,7 +639,6 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
                     sstr_append_of(buf, tmp, ptmp - tmp);
 
                     if (frac_width) {
-                        sstr_append_of(buf, ".", 1);
                         ptmp = sstr_sprintf_num(tmp, tmp + sizeof(tmp), frac,
                                                 '0', 0, frac_width);
                         if (frac_width_set == 0) {
@@ -496,12 +646,16 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
                                 ptmp--;
                             }
                         }
-                        sstr_append_of(buf, tmp, ptmp - tmp);
+                        if (ptmp > tmp) {
+                            sstr_append_of(buf, ".", 1);
+                            sstr_append_of(buf, tmp, ptmp - tmp);
+                        }
                     }
 
                     fmt++;
 
                     continue;
+                }
 
                 case 'p':
                     ui64 = (uintptr_t)va_arg(args, void*);
@@ -511,12 +665,13 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
                     width = 2 * sizeof(void*);
                     break;
 
-                case 'c':
-                    d = va_arg(args, int);
-                    sstr_append_of(buf, (unsigned char*)&d, 1);
+                case 'c': {
+                    unsigned char ch = (unsigned char)va_arg(args, int);
+                    sstr_append_of(buf, &ch, 1);
                     fmt++;
 
                     continue;
+                }
 
                 case 'Z':
                     sstr_append_of(buf, (unsigned char*)"\0", 1);
@@ -550,19 +705,38 @@ sstr_t sstr_vslprintf_append(sstr_t buf, const char* fmt, va_list args) {
                     continue;
             }
 
+            int neg = 0;
             if (sign) {
                 if (i64 < 0) {
-                    sstr_append_of(buf, "-", 1);
+                    neg = 1;
                     ui64 = 0ull - (uint64_t)i64;
-
                 } else {
                     ui64 = (uint64_t)i64;
                 }
             }
 
-            ptmp = sstr_sprintf_num(tmp, tmp + sizeof(tmp), ui64, zero, hex,
-                                    width);
-            sstr_append_of(buf, tmp, ptmp - tmp);
+            if (neg && zero == ' ') {
+                unsigned int num_width = (width > 0) ? width - 1 : 0;
+                ptmp = sstr_sprintf_num(tmp, tmp + sizeof(tmp), ui64, ' ', hex,
+                                        num_width);
+                unsigned char* digits = tmp;
+                while (digits < ptmp && *digits == ' ') {
+                    digits++;
+                }
+                if (digits > tmp) {
+                    sstr_append_of(buf, tmp, (size_t)(digits - tmp));
+                }
+                sstr_append_of(buf, "-", 1);
+                sstr_append_of(buf, digits, (size_t)(ptmp - digits));
+            } else {
+                if (neg) {
+                    sstr_append_of(buf, "-", 1);
+                    if (width > 0) width--;
+                }
+                ptmp = sstr_sprintf_num(tmp, tmp + sizeof(tmp), ui64, zero, hex,
+                                        width);
+                sstr_append_of(buf, tmp, ptmp - tmp);
+            }
 
             if (df_d && *fmt) {  // %xabc not %xd, move a to buf
                 sstr_append_of(buf, fmt++, 1);
@@ -648,8 +822,8 @@ static unsigned char* sstr_sprintf_num(unsigned char* buf, unsigned char* last,
     return buf;
 }
 
-const char* sstr_version() {
-    static const char* const version = "1.1.1";
+const char* sstr_version(void) {
+    static const char* const version = "1.2.0";
     return version;
 }
 
@@ -677,39 +851,81 @@ void sstr_append_int_str(sstr_t s, int i) {
 }
 
 int sstr_parse_long(sstr_t s, long* v) {
+    if (s == NULL || v == NULL) {
+        return -1;
+    }
+    size_t len = sstr_length(s);
     size_t i = 0;
     bool negative = false;
     *v = 0;
     unsigned char* p = (unsigned char*)STR_PTR(s);
-    for (i = 0; i < sstr_length(s); ++i) {
-        if (isspace(p[i])) {
-            continue;
-        }
-        if (p[i] == '-') {
-            negative = true;
-        }
+    if (p == NULL) {
+        return -1;
     }
-    for (; i < sstr_length(s); ++i) {
-        if (isdigit(p[i])) {
-            *v = *v * 10 + p[i] - '0';
-        }
+    while (i < len && isspace(p[i])) {
+        ++i;
     }
-
+    if (i < len && (p[i] == '-' || p[i] == '+')) {
+        negative = (p[i] == '-');
+        ++i;
+    }
+    size_t digit_start = i;
+    uint64_t acc = 0;
+    uint64_t limit = negative ? ((uint64_t)LONG_MAX + 1ULL) : (uint64_t)LONG_MAX;
+    while (i < len && isdigit(p[i])) {
+        uint64_t d = (uint64_t)(p[i] - '0');
+        if (acc > (limit - d) / 10) {
+            return -1;
+        }
+        acc = acc * 10 + d;
+        ++i;
+    }
+    if (i == digit_start) {
+        return -1;
+    }
     if (negative) {
-        *v = -*v;
+        *v = (acc == (uint64_t)LONG_MAX + 1ULL) ? LONG_MIN : -(long)acc;
+    } else {
+        *v = (long)acc;
     }
-
-    return sstr_size_to_int(i);
+    return 0;
 }
 
 int sstr_parse_int(sstr_t* s, int* v) {
-    long vr;
-    int r = sstr_parse_long(s, &vr);
+    if (s == NULL || *s == NULL || v == NULL) {
+        return -1;
+    }
+    long vr = 0;
+    int r = sstr_parse_long(*s, &vr);
+    if (r != 0 || vr < INT_MIN || vr > INT_MAX) {
+        return -1;
+    }
     *v = (int)vr;
-    return r;
+    return 0;
 }
 
 void sstr_append_long_str(sstr_t s, long l) {
+    unsigned char buf[SSTR_INT64_LEN + 1];
+    unsigned char* p = buf + SSTR_INT64_LEN;
+    uint64_t ui64;
+    bool negative = false;
+    if (l < 0) {
+        negative = true;
+        ui64 = 0ull - (uint64_t)l;
+    } else {
+        ui64 = (uint64_t)l;
+    }
+
+    do {
+        *--p = (unsigned char)(ui64 % 10 + '0');
+    } while (ui64 /= 10);
+    if (negative) {
+        sstr_append_of(s, "-", 1);
+    }
+    sstr_append_of(s, p, buf + SSTR_INT64_LEN - p);
+}
+
+void sstr_append_int64_str(sstr_t s, int64_t l) {
     unsigned char buf[SSTR_INT64_LEN + 1];
     unsigned char* p = buf + SSTR_INT64_LEN;
     uint64_t ui64;
@@ -749,75 +965,103 @@ void sstr_append_uint64_str(sstr_t s, uint64_t u) {
 }
 
 void sstr_append_float_str(sstr_t s, float f, int precission) {
-    (void)precission;  // Suppress unused parameter warning
-    char buf[64];  // Sufficient for float representation
-    
-    // For float, use %.9g to maintain full precision (float has ~7 decimal digits)
-    // But we use 9 to be safe and capture all significant digits
+    (void)precission;
+    uint32_t bits = 0;
+    memcpy(&bits, &f, sizeof(bits));
+    if ((bits & 0x7f800000U) == 0x7f800000U) {
+        /* NaN or Infinity is not valid JSON per RFC 8259; emit null */
+        sstr_append_of(s, "null", 4);
+        return;
+    }
+    char buf[64];
     int len = snprintf(buf, sizeof(buf), "%.9g", (double)f);
     if (len > 0 && len < (int)sizeof(buf)) {
-        sstr_append_of(s, buf, len);
+        for (int k = 0; k < len; ++k) {
+            if (buf[k] == ',') buf[k] = '.';
+        }
+        sstr_append_of(s, buf, (size_t)len);
     } else {
-        // Fallback for very long numbers or errors
         sstr_append_cstr(s, "0");
     }
 }
 
-// #define MAX_DOUBLE_LEN (sizeof("-1.7976931348623157E+308") - 1)
 void sstr_append_double_str(sstr_t s, double f, int precision) {
-    (void)precision;  // Suppress unused parameter warning for now
-    char buf[128];  // Increased buffer size for high precision
-    
-    // For maximum precision representation:
-    // Use %.17g for double (17 significant digits)
+    (void)precision;
+    uint64_t bits = 0;
+    memcpy(&bits, &f, sizeof(bits));
+    if ((bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) {
+        /* NaN or Infinity is not valid JSON per RFC 8259; emit null */
+        sstr_append_of(s, "null", 4);
+        return;
+    }
+    char buf[128];
     int len = snprintf(buf, sizeof(buf), "%.17g", f);
     if (len > 0 && len < (int)sizeof(buf)) {
-        sstr_append_of(s, buf, len);
+        for (int k = 0; k < len; ++k) {
+            if (buf[k] == ',') buf[k] = '.';
+        }
+        sstr_append_of(s, buf, (size_t)len);
     } else {
-        // Fallback for very long numbers or errors
         sstr_append_cstr(s, "0");
     }
 }
 
 int sstr_parse_double(sstr_t s, double* v) {
+    if (s == NULL || v == NULL) {
+        return -1;
+    }
+    size_t len = sstr_length(s);
     size_t i = 0;
     bool negative = false;
-    *v = 0;
+    *v = 0.0;
     unsigned char* p = (unsigned char*)STR_PTR(s);
-    for (i = 0; i < sstr_length(s); ++i) {
-        if (isspace(p[i])) {
-            continue;
-        }
-        if (p[i] == '-') {
-            negative = true;
-        }
+    if (p == NULL) {
+        return -1;
     }
-    for (; i < sstr_length(s); ++i) {
-        if (isdigit(p[i])) {
-            *v = *v * 10 + p[i] - '0';
-        }
+    while (i < len && isspace(p[i])) {
+        ++i;
     }
-    if (p[i] == '.') i++;
-
-    double v2 = 0, d2 = 10;
-    for (; i < sstr_length(s); ++i) {
-        if (isdigit(p[i])) {
-            v2 += (p[i] - '0') / d2;
-            d2 *= 10;
-        }
+    if (i < len && (p[i] == '-' || p[i] == '+')) {
+        negative = (p[i] == '-');
+        ++i;
     }
-    *v += v2;
-
+    size_t digit_count = 0;
+    while (i < len && isdigit(p[i])) {
+        *v = *v * 10.0 + (double)(p[i] - '0');
+        ++digit_count;
+        ++i;
+    }
+    if (i < len && p[i] == '.') {
+        ++i;
+        double v2 = 0.0, d2 = 10.0;
+        while (i < len && isdigit(p[i])) {
+            v2 += (double)(p[i] - '0') / d2;
+            d2 *= 10.0;
+            ++digit_count;
+            ++i;
+        }
+        *v += v2;
+    }
+    if (digit_count == 0) {
+        return -1;
+    }
     if (negative) {
         *v = -*v;
     }
-
-    return sstr_size_to_int(i);
+    return 0;
 }
 
 int sstr_json_escape_string_append(sstr_t out, sstr_t in) {
-    if (in == NULL) {
+    if (in == NULL || out == NULL) {
         return 0;
+    }
+    sstr_t owned_copy = NULL;
+    if (out == in) {
+        owned_copy = sstr_dup(in);
+        if (owned_copy == NULL) {
+            return -1;
+        }
+        in = owned_copy;
     }
     unsigned char* data = (unsigned char*)sstr_cstr(in);
     size_t in_len = sstr_length(in);
@@ -833,6 +1077,7 @@ int sstr_json_escape_string_append(sstr_t out, sstr_t in) {
     if (first_esc == in_len) {
         /* No escaping needed — single append for the whole string */
         sstr_append_of(out, data, in_len);
+        if (owned_copy) sstr_free(owned_copy);
         return 0;
     }
 
@@ -884,6 +1129,7 @@ int sstr_json_escape_string_append(sstr_t out, sstr_t in) {
             i += j - i - 1;
         }
     }
+    if (owned_copy) sstr_free(owned_copy);
     return 0;
 }
 

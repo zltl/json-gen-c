@@ -128,15 +128,6 @@ extern void hash_map_for_each(struct hash_map *map,
                        void *ptr);
 
 /**
- * @brief calculate the hash value of a key.
- *
- * @param data pointer to key buffer.
- * @param n the length of key buffer.
- * @return unsigned int the hash value.
- */
-extern unsigned int hash(const char *data, size_t n);
-
-/**
  * @brief Hash function for sstr_t keys, suitable for hash_map key_hash callback.
  * @param key pointer to an sstr_t key.
  * @return unsigned int the hash value.

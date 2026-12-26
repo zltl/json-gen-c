@@ -2,6 +2,7 @@
 #include "utils/error_codes.h"
 #include "utils/hash.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,8 +22,12 @@ struct hash_map_entry* hash_map_entry_new(void* key, void* value) {
 
 void hash_map_entry_free(struct hash_map* map, struct hash_map_entry* entry) {
     if (entry) {
-        map->key_free_func(entry->key);
-        map->value_free_func(entry->value);
+        if (map && map->key_free_func) {
+            map->key_free_func(entry->key);
+        }
+        if (map && map->value_free_func) {
+            map->value_free_func(entry->value);
+        }
     }
     free(entry);
 }
@@ -32,17 +37,19 @@ struct hash_map* hash_map_new(int bucket_count,
                               int (*key_cmp_func)(void*, void*),
                               void (*key_free_func)(void*),
                               void (*value_free_func)(void*)) {
+    if (bucket_count <= 0 || hash_func == NULL || key_cmp_func == NULL) {
+        return NULL;
+    }
     struct hash_map* map = (struct hash_map*)malloc(sizeof(struct hash_map));
     if (map == NULL) {
         return NULL;
     }
-    map->buckets = (struct hash_map_entry**)malloc(
-        sizeof(struct hash_map_entry*) * bucket_count);
+    map->buckets = (struct hash_map_entry**)calloc(
+        (size_t)bucket_count, sizeof(struct hash_map_entry*));
     if (map->buckets == NULL) {
         free(map);
         return NULL;
     }
-    memset(map->buckets, 0, sizeof(struct hash_map_entry*) * bucket_count);
     map->bucket_count = bucket_count;
     map->size = 0;
     map->hash_func = hash_func;
@@ -83,13 +90,15 @@ static int hash_map_resize_if_needed(struct hash_map* map) {
         return JSON_GEN_SUCCESS;  // No resize needed
     }
     
+    if (map->bucket_count > INT_MAX / 2) {
+        return JSON_GEN_ERROR_MEMORY;
+    }
     int new_bucket_count = map->bucket_count * 2;
-    struct hash_map_entry** new_buckets = (struct hash_map_entry**)malloc(
-        sizeof(struct hash_map_entry*) * new_bucket_count);
+    struct hash_map_entry** new_buckets = (struct hash_map_entry**)calloc(
+        (size_t)new_bucket_count, sizeof(struct hash_map_entry*));
     if (new_buckets == NULL) {
         return JSON_GEN_ERROR_MEMORY;
     }
-    memset(new_buckets, 0, sizeof(struct hash_map_entry*) * new_bucket_count);
 
     // Rehash all existing entries
     for (int i = 0; i < map->bucket_count; i++) {
@@ -162,11 +171,16 @@ int hash_map_insert(struct hash_map* map, void* key, void* value) {
 }
 
 int hash_map_find(struct hash_map* map, void* key, void** value) {
-    int bucket_index = map->hash_func(key) % map->bucket_count;
+    if (map == NULL || key == NULL || map->bucket_count <= 0) {
+        return HASH_MAP_ERROR;
+    }
+    int bucket_index = (int)(map->hash_func(key) % (unsigned int)map->bucket_count);
     struct hash_map_entry* entry = map->buckets[bucket_index];
     while (entry) {
         if (map->key_cmp_func(entry->key, key) == 0) {
-            *value = entry->value;
+            if (value != NULL) {
+                *value = entry->value;
+            }
             return HASH_MAP_OK;
         }
         entry = entry->next;
@@ -175,7 +189,10 @@ int hash_map_find(struct hash_map* map, void* key, void** value) {
 }
 
 int hash_map_delete(struct hash_map* map, void* key) {
-    int bucket_index = map->hash_func(key) % map->bucket_count;
+    if (map == NULL || key == NULL || map->bucket_count <= 0) {
+        return HASH_MAP_ERROR;
+    }
+    int bucket_index = (int)(map->hash_func(key) % (unsigned int)map->bucket_count);
     struct hash_map_entry* entry = map->buckets[bucket_index];
     struct hash_map_entry* prev = NULL;
     while (entry) {
@@ -198,6 +215,9 @@ int hash_map_delete(struct hash_map* map, void* key) {
 void hash_map_for_each(struct hash_map* map,
                        void (*fn)(void* key, void* value, void* ptr),
                        void* ptr) {
+    if (map == NULL || fn == NULL) {
+        return;
+    }
     for (int i = 0; i < map->bucket_count; i++) {
         struct hash_map_entry* entry = map->buckets[i];
         while (entry) {
