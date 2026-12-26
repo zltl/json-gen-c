@@ -37,23 +37,23 @@ Comprehensive comparison of **json-gen-c v1.2.0** (JSON, Selective JSON, Message
 
 | Library | Scalar (6 fields, 103 B) | Nested (12 fields, 194 B) | String-Heavy (8 fields, 358 B) |
 |---------|-------------------------:|--------------------------:|-------------------------------:|
-| **yyjson** | 227 ns (450 MiB/s) | 362 ns (511 MiB/s) | 471 ns (725 MiB/s) |
-| **rapidjson** | 394 ns (259 MiB/s) | 653 ns (283 MiB/s) | 1283 ns (266 MiB/s) |
-| **★ json-gen-c** | **789 ns** (125 MiB/s) | **601 ns** (308 MiB/s) | **803 ns** (425 MiB/s) |
-| cJSON* | 946 ns (104 MiB/s) | 980 ns (189 MiB/s) | 847 ns (403 MiB/s) |
-| json-c | 2676 ns (38 MiB/s) | 3534 ns (52 MiB/s) | 2696 ns (128 MiB/s) |
-| jansson | 2758 ns (37 MiB/s) | 4018 ns (46 MiB/s) | 3860 ns (88 MiB/s) |
+| **yyjson** | 221 ns (462 MiB/s) | 336 ns (550 MiB/s) | 472 ns (724 MiB/s) |
+| **rapidjson** | 385 ns (265 MiB/s) | 650 ns (284 MiB/s) | 1270 ns (269 MiB/s) |
+| **★ json-gen-c** | **790 ns** (124 MiB/s) | **606 ns** (305 MiB/s) | **805 ns** (424 MiB/s) |
+| cJSON* | 968 ns (102 MiB/s) | 1007 ns (184 MiB/s) | 845 ns (404 MiB/s) |
+| json-c | 2605 ns (39 MiB/s) | 3438 ns (54 MiB/s) | 2546 ns (135 MiB/s) |
+| jansson | 2750 ns (37 MiB/s) | 3991 ns (46 MiB/s) | 3797 ns (90 MiB/s) |
 
 ### Unmarshal (Deserialize from JSON)
 
 | Library | Scalar (6 fields) | Nested (12 fields) | String-Heavy (8 fields) |
 |---------|------------------:|-------------------:|------------------------:|
-| **yyjson** | 205 ns (498 MiB/s) | 291 ns (635 MiB/s) | 400 ns (853 MiB/s) |
-| **rapidjson** | 756 ns (135 MiB/s) | 1152 ns (161 MiB/s) | 1522 ns (224 MiB/s) |
-| **★ json-gen-c** | **861 ns** (119 MiB/s) | **1341 ns** (138 MiB/s) | **1437 ns** (238 MiB/s) |
-| cJSON | 1290 ns (79 MiB/s) | 1992 ns (93 MiB/s) | 1714 ns (199 MiB/s) |
-| json-c | 3191 ns (32 MiB/s) | 5126 ns (36 MiB/s) | 3875 ns (88 MiB/s) |
-| jansson | 3408 ns (30 MiB/s) | 5999 ns (31 MiB/s) | 7955 ns (43 MiB/s) |
+| **yyjson** | 201 ns (508 MiB/s) | 286 ns (648 MiB/s) | 405 ns (843 MiB/s) |
+| **rapidjson** | 752 ns (136 MiB/s) | 1139 ns (162 MiB/s) | 1545 ns (221 MiB/s) |
+| **★ json-gen-c** | **902 ns** (113 MiB/s) | **1340 ns** (138 MiB/s) | **1441 ns** (237 MiB/s) |
+| cJSON | 1282 ns (80 MiB/s) | 1978 ns (94 MiB/s) | 1712 ns (199 MiB/s) |
+| json-c | 3161 ns (32 MiB/s) | 4975 ns (37 MiB/s) | 3869 ns (88 MiB/s) |
+| jansson | 3394 ns (30 MiB/s) | 5946 ns (31 MiB/s) | 7901 ns (43 MiB/s) |
 
 ### Selective Unmarshal (`json_unmarshal_selected_*`)
 
@@ -61,15 +61,15 @@ Using bitmask-driven selective parsing with zero-copy raw-byte field skipping:
 
 | Workload | Full Unmarshal | Selective Unmarshal | Speedup |
 |----------|---------------:|--------------------:|--------:|
-| Nested (2 of 12 fields: `name`, `age`) | 1341 ns | **830 ns** (223 MiB/s) | **1.62×** |
-| String-Heavy (2 of 8 fields: `email`, `phone`) | 1437 ns | **1036 ns** (329 MiB/s) | **1.39×** |
+| Nested (2 of 12 fields: `name`, `age`) | 1340 ns | **831 ns** (223 MiB/s) | **1.61×** |
+| String-Heavy (2 of 8 fields: `email`, `phone`) | 1441 ns | **1051 ns** (325 MiB/s) | **1.37×** |
 
 ### Array Throughput (64-Element `struct scalar` Array)
 
 | Operation | 64-Element Array | Per Element | Throughput |
 |-----------|-----------------:|------------:|-----------:|
-| `json_marshal_array_scalar` | 49.0 µs | 766 ns | 130 MiB/s |
-| `json_unmarshal_array_scalar` | 53.5 µs | 836 ns | 119 MiB/s |
+| `json_marshal_array_scalar` | 49.5 µs | 773 ns | 128 MiB/s |
+| `json_unmarshal_array_scalar` | 54.5 µs | 852 ns | 117 MiB/s |
 
 ## Multi-Format Benchmarks (Same Schema)
 
@@ -79,9 +79,9 @@ From the exact same `benchmark/structs.json-gen-c` schema, `json-gen-c` also gen
 
 | Workload | JSON Marshal / Unmarshal | MessagePack Pack / Unpack | CBOR Pack / Unpack |
 |----------|-------------------------:|--------------------------:|-------------------:|
-| **Scalar** (6 fields) | 789 ns / 861 ns | **226 ns / 126 ns** | **228 ns / 231 ns** |
-| **Nested** (12 fields) | 601 ns / 1341 ns | **529 ns / 832 ns** | **538 ns / 1018 ns** |
-| **String-Heavy** (8 fields) | 803 ns / 1437 ns | **475 ns / 589 ns** | **461 ns / 716 ns** |
+| **Scalar** (6 fields) | 790 ns / 902 ns | **223 ns / 124 ns** | **227 ns / 228 ns** |
+| **Nested** (12 fields) | 606 ns / 1340 ns | **521 ns / 819 ns** | **539 ns / 1017 ns** |
+| **String-Heavy** (8 fields) | 805 ns / 1441 ns | **437 ns / 588 ns** | **469 ns / 717 ns** |
 
 ### Serialized Wire Size
 
@@ -93,17 +93,18 @@ From the exact same `benchmark/structs.json-gen-c` schema, `json-gen-c` also gen
 
 ## Key Takeaways
 
-1. **Beats cJSON on all 6/6 JSON benchmarks**: 5–39% faster marshal and 16–33% faster unmarshal while generating strongly typed C structs with zero manual tree boilerplate.
-2. **Competitive with RapidJSON**: beats `rapidjson` on Nested Marshal (601 vs 653 ns), String-Heavy Marshal (803 vs 1283 ns, 1.60×), String-Heavy Unmarshal (1437 vs 1522 ns), and Nested Selective Unmarshal (830 vs 1152 ns).
-3. **2.7×–6.7× faster than `json-c` and `jansson`** across every benchmark.
-4. **Zero-copy binary codecs**: switching a single CLI flag to `--format msgpack` speeds up scalar decoding by **6.8×** (126 ns — faster than `yyjson` JSON read at 205 ns!) and shrinks nested wire payloads by **24%**.
+1. **Beats cJSON on all 6/6 JSON benchmarks**: 5–40% faster marshal and 16–32% faster unmarshal while generating strongly typed C structs with zero manual tree boilerplate.
+2. **Competitive with RapidJSON**: beats `rapidjson` on Nested Marshal (606 vs 650 ns), String-Heavy Marshal (805 vs 1270 ns, 1.58×), String-Heavy Unmarshal (1441 vs 1545 ns), and Nested Selective Unmarshal (831 vs 1139 ns).
+3. **2.7×–6.6× faster than `json-c` and `jansson`** across every benchmark.
+4. **Zero-copy binary codecs**: switching a single CLI flag to `--format msgpack` speeds up scalar decoding by **7.3×** (124 ns — faster than `yyjson` JSON read at 201 ns!) and shrinks nested wire payloads by **24%**.
 
 ## Reproducing
 
-### One-Command Reproduction (Debian/Ubuntu)
+### One-Command Reproduction & Chart Generation (Debian/Ubuntu)
 
 ```bash
-make benchmark-repro
+make benchmark-repro   # build and run all 3 benchmark suites
+make benchmark-plot    # run with 5 repetitions and regenerate doc/benchmark_chart.png
 ```
 
 This installs missing distro packages (`libcjson-dev`, `libjansson-dev`, `libjson-c-dev`, `rapidjson-dev`, `libbenchmark-dev`, `xxd`), clones and builds `yyjson` locally into `benchmark/.deps/prefix/` (gitignored), builds `json_bench`, `msgpack_bench`, and `cbor_bench` with `-O2 -DNDEBUG`, and runs all three suites.

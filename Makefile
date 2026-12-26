@@ -2,7 +2,7 @@
 # Includes common build configuration
 include build.mk
 
-.PHONY: all libs clean example benchmark benchmark-deps benchmark-repro install uninstall test test-all doxygen fuzz debug sanitize show-config
+.PHONY: all libs clean example benchmark benchmark-deps benchmark-repro benchmark-plot install uninstall test test-all doxygen fuzz debug sanitize show-config
 .DEFAULT_GOAL := all
 
 # Installation directories (standard DESTDIR + PREFIX pattern)
@@ -135,6 +135,11 @@ benchmark-repro: benchmark-deps
 	$(MAKE) -C benchmark BENCH_PREFIX="$(BENCH_PREFIX)" CFLAGS="$(BENCH_OPT_FLAGS)" CXXFLAGS="$(BENCH_OPT_FLAGS)"
 	@echo "Running benchmark suite..."
 	$(MAKE) -C benchmark run BENCH_PREFIX="$(BENCH_PREFIX)" CFLAGS="$(BENCH_OPT_FLAGS)" CXXFLAGS="$(BENCH_OPT_FLAGS)"
+
+benchmark-plot: benchmark-deps
+	@echo "Building benchmark suite and regenerating doc/benchmark_chart.png..."
+	$(MAKE) $(JSON_GEN_C)
+	$(MAKE) -C benchmark plot BENCH_PREFIX="$(BENCH_PREFIX)" CFLAGS="$(BENCH_OPT_FLAGS)" CXXFLAGS="$(BENCH_OPT_FLAGS)"
 
 test: $(JSON_GEN_C)
 	@echo "Building and running tests..."

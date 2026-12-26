@@ -22,6 +22,7 @@ Pass `RELEASE=1` for an optimized `-O2 -DNDEBUG` compiler build. Header dependen
 | `make example` | Build both `example/` and `example/advanced/` |
 | `make benchmark` | Build JSON, MessagePack, and CBOR benchmark binaries |
 | `make benchmark-repro` | Install deps + build `yyjson` + run release benchmarks (`-O2 -DNDEBUG`) |
+| `make benchmark-plot` | Run benchmarks (5 repetitions) and regenerate `doc/benchmark_chart.png` |
 | `make debug` | Debug build (`-O0 -g -DDEBUG`) |
 | `make sanitize` | AddressSanitizer + UndefinedBehaviorSanitizer build (`JSON_SANITIZE=1`) |
 | `make fuzz` | Build Clang libFuzzer harnesses under `fuzz/` |

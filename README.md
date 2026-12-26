@@ -11,7 +11,7 @@
 ## Highlights
 
 - **100% Standalone C11 Output** — Generated `json.gen.{h,c}`, `msgpack.gen.{h,c}`, `cbor.gen.{h,c}`, and `sstr.{h,c}` compile anywhere with `-std=c11 -Wall -Wextra -Werror`. Zero external runtime dependencies, no `<malloc.h>`, and no `-lm` required.
-- **High Performance & Selective Parsing** — Faster than `cJSON` across all JSON benchmarks (and faster than `rapidjson` on nested/string-heavy workloads), with zero-copy selective field-mask parsing (`_selected` / `_deep`) and binary MessagePack/CBOR codecs that decode up to **6.8× faster**.
+- **High Performance & Selective Parsing** — Faster than `cJSON` across all JSON benchmarks (and faster than `rapidjson` on nested/string-heavy workloads), with zero-copy selective field-mask parsing (`_selected` / `_deep`) and binary MessagePack/CBOR codecs that decode up to **7.3× faster**.
 - **Rich Type System** — Nested structs with forward references, enums, tagged unions (`oneof`), fixed (`[N]`) and dynamic (`[]`) arrays, maps (`map<sstr_t, V>`), `optional` / `nullable` fields, `@json` wire aliases, `@deprecated` annotations, default values, and precise-width integers (`int8_t`..`uint64_t`).
 - **Production Safety & Ergonomics** — Structured JSON error reporting (`json_unmarshal_<T>_ex` with `line`, `col`, `offset`, `message`), deep `<T>_copy()` / `<T>_move()` helpers across all C formats, custom allocator hooks (`JGENC_MALLOC` / `json_gen_c_set_alloc`), depth limits, and overflow-checked binary decoders.
 - **Multi-Language from One Schema** — Emit C11, C++17 RAII wrappers (`--cpp-wrapper`), Rust `serde` (`--rust`), and pure Go `encoding/json` (`--go --go-package`) from the same `.json-gen-c` file.
@@ -38,15 +38,15 @@
 
 | Library / Format | Scalar (Marshal / Unmarshal) | Nested (Marshal / Unmarshal) | String-Heavy (Marshal / Unmarshal) |
 |------------------|-----------------------------:|-----------------------------:|-----------------------------------:|
-| **yyjson** (JSON) | 227 ns / 205 ns | 362 ns / 291 ns | 471 ns / 400 ns |
-| **rapidjson** (JSON) | 394 ns / 756 ns | 653 ns / 1152 ns | 1283 ns / 1522 ns |
-| **★ json-gen-c (JSON)** | **789 ns / 861 ns** | **601 ns / 1341 ns** | **803 ns / 1437 ns** |
-| **★ json-gen-c (JSON Selective)** | — | — / **830 ns** (1.62×) | — / **1036 ns** (1.39×) |
-| **★ json-gen-c (MessagePack)** | **226 ns / 126 ns** | **529 ns / 832 ns** | **475 ns / 589 ns** |
-| **★ json-gen-c (CBOR)** | **228 ns / 231 ns** | **538 ns / 1018 ns** | **461 ns / 716 ns** |
-| cJSON (JSON) | 946 ns* / 1290 ns | 980 ns* / 1992 ns | 847 ns* / 1714 ns |
-| json-c (JSON) | 2676 ns / 3191 ns | 3534 ns / 5126 ns | 2696 ns / 3875 ns |
-| jansson (JSON) | 2758 ns / 3408 ns | 4018 ns / 5999 ns | 3860 ns / 7955 ns |
+| **yyjson** (JSON) | 221 ns / 201 ns | 336 ns / 286 ns | 472 ns / 405 ns |
+| **rapidjson** (JSON) | 385 ns / 752 ns | 650 ns / 1139 ns | 1270 ns / 1545 ns |
+| **★ json-gen-c (JSON)** | **790 ns / 902 ns** | **606 ns / 1340 ns** | **805 ns / 1441 ns** |
+| **★ json-gen-c (JSON Selective)** | — | — / **831 ns** (1.61×) | — / **1051 ns** (1.37×) |
+| **★ json-gen-c (MessagePack)** | **223 ns / 124 ns** | **521 ns / 819 ns** | **437 ns / 588 ns** |
+| **★ json-gen-c (CBOR)** | **227 ns / 228 ns** | **539 ns / 1017 ns** | **469 ns / 717 ns** |
+| cJSON (JSON) | 968 ns* / 1282 ns | 1007 ns* / 1978 ns | 845 ns* / 1712 ns |
+| json-c (JSON) | 2605 ns / 3161 ns | 3438 ns / 4975 ns | 2546 ns / 3869 ns |
+| jansson (JSON) | 2750 ns / 3394 ns | 3991 ns / 5946 ns | 3797 ns / 7901 ns |
 
 *\* cJSON marshal measures `cJSON_PrintUnformatted()` on a pre-built DOM tree.*
 

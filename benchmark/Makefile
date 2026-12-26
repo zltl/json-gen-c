@@ -1,7 +1,7 @@
 # Benchmark Makefile for json-gen-c
 include ../build.mk
 
-.PHONY: all clean deps run
+.PHONY: all clean deps run plot
 
 BENCH_PREFIX ?= $(abspath .deps/prefix)
 
@@ -132,6 +132,13 @@ run: $(BENCHMARK) $(MP_BENCHMARK) $(CB_BENCHMARK)
 	$(MP_BENCHMARK) $(BENCH_FLAGS)
 	@echo "Running CBOR benchmark..."
 	$(CB_BENCHMARK) $(BENCH_FLAGS)
+
+plot: $(BENCHMARK) $(MP_BENCHMARK) $(CB_BENCHMARK)
+	@echo "Running benchmarks and regenerating ../doc/benchmark_chart.png..."
+	$(BENCHMARK) --benchmark_repetitions=5 --benchmark_min_time=0.3s --benchmark_report_aggregates_only=true --benchmark_out=$(BENCH_BUILD)/json.json --benchmark_out_format=json
+	$(MP_BENCHMARK) --benchmark_repetitions=5 --benchmark_min_time=0.3s --benchmark_report_aggregates_only=true --benchmark_out=$(BENCH_BUILD)/msgpack.json --benchmark_out_format=json
+	$(CB_BENCHMARK) --benchmark_repetitions=5 --benchmark_min_time=0.3s --benchmark_report_aggregates_only=true --benchmark_out=$(BENCH_BUILD)/cbor.json --benchmark_out_format=json
+	python3 plot_benchmark.py --json $(BENCH_BUILD)/json.json --msgpack $(BENCH_BUILD)/msgpack.json --cbor $(BENCH_BUILD)/cbor.json --out ../doc/benchmark_chart.png --print-markdown
 
 #==============================================================================
 # Cleanup
