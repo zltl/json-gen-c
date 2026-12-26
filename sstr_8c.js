@@ -6,6 +6,7 @@ var sstr_8c =
     [ "sstr_append_double_str", "sstr_8c.html#a8dc643913e16315be6847da9b19e4664", null ],
     [ "sstr_append_float_str", "sstr_8c.html#a79ddf1f3fe7fc4448a4137157e42aa2f", null ],
     [ "sstr_append_indent", "sstr_8c.html#abd1c074e4c7d2d69a4f3c9f52c8600f6", null ],
+    [ "sstr_append_int64_str", "sstr_8c.html#a673509cdb5463b1ad857fc945b40653c", null ],
     [ "sstr_append_int_str", "sstr_8c.html#afa5dc9a3c19614c5cec61b530762c8af", null ],
     [ "sstr_append_long_str", "sstr_8c.html#a7d8ee8186100ac02b9e14b0c66bb739c", null ],
     [ "sstr_append_of", "sstr_8c.html#ab55b8f697e21006921e191ca25dbcec5", null ],
@@ -20,7 +21,7 @@ var sstr_8c =
     [ "sstr_dup", "sstr_8c.html#a87e2708071bfb86f3961788466c9192f", null ],
     [ "sstr_free", "sstr_8c.html#ae99d652d5a9d25fc79343d2ac18cb0e5", null ],
     [ "sstr_json_escape_string_append", "sstr_8c.html#a7b300c1b39752d5cddd73689320040b6", null ],
-    [ "sstr_new", "sstr_8c.html#ae04c530ce9fbdb9b517ca74ab5f3edbc", null ],
+    [ "sstr_new", "sstr_8c.html#a63e859888a3565efeac6f513cadc239e", null ],
     [ "sstr_of", "sstr_8c.html#ad61027cdd29e89a0a946740cc04fcba2", null ],
     [ "sstr_parse_double", "sstr_8c.html#a5e6f5b951022c69805506e4419c61f2b", null ],
     [ "sstr_parse_int", "sstr_8c.html#adaf59c981c9c6603f54a6d63ed50411f", null ],
@@ -29,7 +30,7 @@ var sstr_8c =
     [ "sstr_printf_append", "sstr_8c.html#a2d6e86f4ff2db447c525e82b88d3173e", null ],
     [ "sstr_ref", "sstr_8c.html#aadff88bf80c9a1d4b2911f9f19aceb03", null ],
     [ "sstr_substr", "sstr_8c.html#a5ba343262041c4dc26b5c218c4cc9cb3", null ],
-    [ "sstr_version", "sstr_8c.html#a0095307829d7066fd6ba4d827fb217b0", null ],
+    [ "sstr_version", "sstr_8c.html#a129613e5c78d5c74439c8abb917234e1", null ],
     [ "sstr_vslprintf", "sstr_8c.html#a024de0f2bca395ea91d6f8966adaedbe", null ],
     [ "sstr_vslprintf_append", "sstr_8c.html#ad64cf287e39b67b4bf945b5f5344562e", null ]
 ];

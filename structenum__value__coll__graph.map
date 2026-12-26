@@ -1,4 +1,4 @@
 <map id="enum_value" name="enum_value">
-<area shape="rect" id="Node000001" title="structure to store a single enum value (name&#45;index pair). Enum values are stored as a linked list." alt="" coords="5,5,108,31"/>
-<area shape="poly" id="edge1_Node000001_Node000001" title=" " alt="" coords="123,12,135,18,126,24,108,25,108,20,124,19,129,18,121,17"/>
+<area shape="rect" id="Node000001" title="structure to store a single enum value (name&#45;index pair). Enum values are stored as a linked list." alt="" coords="5,5,107,33"/>
+<area shape="poly" id="edge1_Node000001_Node000001" title=" " alt="" coords="123,13,133,19,125,25,108,27,107,22,123,20,128,19,122,18"/>
 </map>

@@ -1,45 +1,51 @@
 <map id="src/struct/struct_parse.c" name="src/struct/struct_parse.c">
-<area shape="rect" id="Node000001" title="parse struct definition file." alt="" coords="362,5,539,31"/>
-<area shape="rect" id="Node000002" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float, double, sstr_t), arrays,..." alt="" coords="135,79,289,104"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="413,33,265,77,263,72,412,28"/>
-<area shape="rect" id="Node000004" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="34,152,129,177"/>
-<area shape="poly" id="edge17_Node000001_Node000004" title=" " alt="" coords="362,29,225,48,165,62,124,81,112,93,102,108,89,140,84,138,97,106,108,90,121,76,163,57,224,43,361,24"/>
-<area shape="rect" id="Node000005" title=" " alt="" coords="5,225,72,251"/>
-<area shape="poly" id="edge14_Node000001_Node000005" title=" " alt="" coords="362,22,301,27,234,37,164,55,98,81,72,95,52,109,37,127,24,153,20,168,21,183,29,212,24,214,15,184,15,167,19,151,33,124,49,105,69,91,96,76,163,50,232,32,301,22,362,17"/>
-<area shape="rect" id="Node000006" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="255,152,388,177"/>
-<area shape="poly" id="edge21_Node000001_Node000006" title=" " alt="" coords="426,33,393,53,361,80,342,110,330,140,325,138,337,107,357,77,390,48,424,28"/>
-<area shape="rect" id="Node000007" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="314,225,403,251"/>
-<area shape="poly" id="edge24_Node000001_Node000007" title=" " alt="" coords="439,33,420,53,405,80,400,106,403,127,407,150,403,178,393,199,381,216,376,213,388,196,397,177,401,150,398,128,395,106,400,78,416,50,435,29"/>
-<area shape="rect" id="Node000011" title=" " alt="" coords="415,79,486,104"/>
-<area shape="poly" id="edge13_Node000001_Node000011" title=" " alt="" coords="453,31,453,65,448,65,448,31"/>
-<area shape="rect" id="Node000012" title=" " alt="" coords="510,79,581,104"/>
-<area shape="poly" id="edge15_Node000001_Node000012" title=" " alt="" coords="467,29,520,68,517,72,464,33"/>
-<area shape="rect" id="Node000013" title=" " alt="" coords="605,79,675,104"/>
-<area shape="poly" id="edge16_Node000001_Node000013" title=" " alt="" coords="482,28,597,71,595,76,480,33"/>
-<area shape="rect" id="Node000014" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="700,79,815,104"/>
-<area shape="poly" id="edge18_Node000001_Node000014" title=" " alt="" coords="501,28,695,73,694,78,499,33"/>
-<area shape="rect" id="Node000017" href="$io_8h.html" title="File operation helper functions." alt="" coords="818,152,897,177"/>
-<area shape="poly" id="edge22_Node000001_Node000017" title=" " alt="" coords="540,20,620,27,704,37,778,53,807,64,828,77,840,90,849,106,858,138,852,139,844,108,836,93,825,81,805,69,777,59,703,43,619,32,539,26"/>
-<area shape="rect" id="Node000018" href="$error__codes_8h.html" title="Unified error code definitions for json&#45;gen&#45;c." alt="" coords="890,79,1033,104"/>
-<area shape="poly" id="edge25_Node000001_Node000018" title=" " alt="" coords="533,28,877,76,876,81,532,33"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="157,299,232,324"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="214,105,199,285,194,284,208,104"/>
-<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="192,106,116,148,113,143,190,102"/>
-<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="231,102,293,142,290,147,228,106"/>
-<area shape="poly" id="edge12_Node000002_Node000007" title=" " alt="" coords="216,104,225,139,233,158,245,176,274,200,308,218,306,223,272,205,241,179,228,161,220,140,211,105"/>
-<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="77,179,55,215,50,212,72,176"/>
-<area shape="poly" id="edge6_Node000006_Node000003" title=" " alt="" coords="313,180,216,290,212,287,309,176"/>
-<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="330,176,349,212,344,215,325,179"/>
-<area shape="poly" id="edge9_Node000007_Node000003" title=" " alt="" coords="333,253,235,296,233,291,331,248"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="256,299,331,324"/>
-<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="350,253,315,290,311,287,346,249"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="355,299,437,324"/>
-<area shape="poly" id="edge10_Node000007_Node000009" title=" " alt="" coords="367,250,386,285,381,288,362,252"/>
-<area shape="rect" id="Node000010" title=" " alt="" coords="462,299,533,324"/>
-<area shape="poly" id="edge11_Node000007_Node000010" title=" " alt="" coords="382,248,464,290,461,295,380,253"/>
-<area shape="rect" id="Node000015" title=" " alt="" coords="710,152,794,177"/>
-<area shape="poly" id="edge19_Node000014_Node000015" title=" " alt="" coords="759,105,757,139,751,138,754,104"/>
-<area shape="rect" id="Node000016" title=" " alt="" coords="611,152,685,177"/>
-<area shape="poly" id="edge20_Node000014_Node000016" title=" " alt="" coords="741,106,679,147,676,142,738,102"/>
-<area shape="poly" id="edge23_Node000017_Node000007" title=" " alt="" coords="818,178,807,180,592,212,417,233,417,228,591,207,806,175,817,173"/>
+<area shape="rect" id="Node000001" title="parse struct definition file." alt="" coords="435,5,612,33"/>
+<area shape="rect" id="Node000002" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float,double, sstr_t), arrays,..." alt="" coords="117,81,271,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="462,35,269,80,267,75,466,32"/>
+<area shape="rect" id="Node000004" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="33,157,126,184"/>
+<area shape="poly" id="edge19_Node000001_Node000004" title=" " alt="" coords="433,23,345,30,248,40,162,57,129,69,106,83,96,95,89,110,82,142,77,141,84,108,92,92,103,79,127,64,161,52,247,35,344,25,437,21"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,232,71,260"/>
+<area shape="poly" id="edge16_Node000001_Node000005" title=" " alt="" coords="432,26,341,35,239,46,147,62,110,72,83,83,60,98,45,113,33,132,23,157,20,172,21,188,28,218,23,218,15,189,15,172,18,156,29,129,41,110,57,94,81,79,109,67,146,57,238,41,341,29,437,24"/>
+<area shape="rect" id="Node000006" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="252,157,384,184"/>
+<area shape="poly" id="edge25_Node000001_Node000006" title=" " alt="" coords="467,35,422,55,376,83,350,112,331,145,327,141,346,109,372,79,419,50,471,32"/>
+<area shape="rect" id="Node000007" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="319,232,408,260"/>
+<area shape="poly" id="edge28_Node000001_Node000007" title=" " alt="" coords="612,20,756,31,834,42,905,58,964,79,987,92,1003,106,1013,123,1015,143,1008,163,992,186,962,201,907,213,749,231,569,241,423,246,423,241,569,236,748,225,906,208,960,196,988,182,1004,161,1010,142,1008,125,999,110,983,96,962,83,904,63,833,47,756,37,612,26"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="397,81,466,109"/>
+<area shape="poly" id="edge13_Node000001_Node000011" title=" " alt="" coords="509,32,461,74,458,69,505,35"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="490,81,557,109"/>
+<area shape="poly" id="edge14_Node000001_Node000012" title=" " alt="" coords="525,31,526,67,521,64,522,36"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="582,81,652,109"/>
+<area shape="poly" id="edge15_Node000001_Node000013" title=" " alt="" coords="540,31,591,71,586,71,540,36"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="610,157,679,184"/>
+<area shape="poly" id="edge17_Node000001_Node000014" title=" " alt="" coords="593,31,634,49,651,63,666,80,672,95,672,112,662,145,658,141,667,111,666,96,661,82,648,67,631,54,593,36"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="703,157,773,184"/>
+<area shape="poly" id="edge18_Node000001_Node000015" title=" " alt="" coords="586,31,638,50,663,63,686,79,712,109,730,144,725,142,708,112,683,83,661,67,636,54,586,36"/>
+<area shape="rect" id="Node000016" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="777,81,891,109"/>
+<area shape="poly" id="edge20_Node000001_Node000016" title=" " alt="" coords="579,31,766,76,761,78,579,36"/>
+<area shape="rect" id="Node000019" href="$io_8h.html" title="File operation helper functions." alt="" coords="409,157,486,184"/>
+<area shape="poly" id="edge26_Node000001_Node000019" title=" " alt="" coords="452,35,417,54,400,67,387,82,383,99,388,115,400,131,417,148,412,147,396,135,383,117,377,99,382,80,397,63,414,49,457,32"/>
+<area shape="rect" id="Node000020" href="$error__codes_8h.html" title="Unified error code definitions for json&#45;gen&#45;c." alt="" coords="1053,81,1194,109"/>
+<area shape="poly" id="edge29_Node000001_Node000020" title=" " alt="" coords="612,28,1034,78,1040,81,1035,82,1034,84,612,33"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="161,308,235,336"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="197,108,200,293,195,292,192,110"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="172,111,114,150,111,146,175,107"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="216,107,285,148,280,149,216,112"/>
+<area shape="poly" id="edge12_Node000002_Node000007" title=" " alt="" coords="199,107,215,144,227,165,241,182,273,206,309,226,304,226,270,211,237,186,222,168,210,147,197,112"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="71,187,55,220,51,217,73,182"/>
+<area shape="poly" id="edge6_Node000006_Node000003" title=" " alt="" coords="310,184,220,298,216,294,305,185"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="327,182,350,220,345,218,325,187"/>
+<area shape="poly" id="edge9_Node000007_Node000003" title=" " alt="" coords="336,260,242,304,240,299,331,261"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="258,308,332,336"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="354,259,319,299,316,294,349,262"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="356,308,437,336"/>
+<area shape="poly" id="edge10_Node000007_Node000009" title=" " alt="" coords="371,258,387,295,382,293,368,263"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="462,308,532,336"/>
+<area shape="poly" id="edge11_Node000007_Node000010" title=" " alt="" coords="388,258,463,301,458,300,386,263"/>
+<area shape="poly" id="edge21_Node000016_Node000014" title=" " alt="" coords="803,108,693,153,692,148,798,110"/>
+<area shape="poly" id="edge22_Node000016_Node000015" title=" " alt="" coords="819,108,768,149,766,145,814,110"/>
+<area shape="rect" id="Node000017" title=" " alt="" coords="895,157,978,184"/>
+<area shape="poly" id="edge23_Node000016_Node000017" title=" " alt="" coords="853,107,909,148,903,147,852,112"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="797,157,871,184"/>
+<area shape="poly" id="edge24_Node000016_Node000018" title=" " alt="" coords="836,107,836,143,832,139,832,111"/>
+<area shape="poly" id="edge27_Node000019_Node000007" title=" " alt="" coords="435,184,391,224,388,220,430,186"/>
 </map>

@@ -1,17 +1,20 @@
 <map id="struct_parser" name="struct_parser">
-<area shape="rect" id="Node000001" title="parser context" alt="" coords="163,211,269,236"/>
-<area shape="rect" id="Node000002" href="$structhash__map.html" title=" " alt="" coords="26,93,115,119"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="76,132,83,160,99,185,129,204,163,214,162,220,127,209,95,189,78,162,70,133"/>
-<area shape="rect" id="Node000003" href="$structhash__map__entry.html" title=" " alt="" coords="5,5,136,31"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="73,45,73,93,68,93,68,45"/>
-<area shape="poly" id="edge3_Node000003_Node000003" title=" " alt="" coords="151,10,163,18,154,26,136,28,136,23,152,21,157,18,148,14"/>
-<area shape="rect" id="Node000004" href="$structpos.html" title="position of string" alt="" coords="149,93,195,119"/>
-<area shape="poly" id="edge4_Node000001_Node000004" title=" " alt="" coords="180,131,198,186,211,209,206,212,194,188,175,133"/>
-<area shape="rect" id="Node000005" href="$structdiag__engine.html" title=" " alt="" coords="219,93,320,119"/>
-<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="261,132,224,212,219,210,256,130"/>
-<area shape="rect" id="Node000006" href="$structdiag__entry.html" title=" " alt="" coords="224,5,315,31"/>
-<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="272,45,272,93,267,93,267,45"/>
-<area shape="rect" id="Node000007" href="$structinclude__node.html" title=" " alt="" coords="345,93,453,119"/>
-<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="376,129,337,159,292,189,244,213,242,208,289,184,334,154,373,125"/>
-<area shape="poly" id="edge8_Node000007_Node000007" title=" " alt="" coords="468,97,479,106,471,114,453,117,453,111,469,109,474,106,465,102"/>
+<area shape="rect" id="Node000001" title="parser context" alt="" coords="218,251,324,279"/>
+<area shape="rect" id="Node000002" href="$structhash__map.html" title=" " alt="" coords="26,106,114,134"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="73,147,85,189,94,209,108,225,126,235,153,243,221,257,215,258,152,248,124,240,105,229,90,212,80,191,71,152"/>
+<area shape="rect" id="Node000003" href="$structhash__map__entry.html" title=" " alt="" coords="5,5,135,33"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="71,46,73,106,67,105,69,51"/>
+<area shape="poly" id="edge3_Node000003_Node000003" title=" " alt="" coords="149,10,161,19,153,28,136,31,133,26,151,23,156,19,150,15"/>
+<area shape="rect" id="Node000004" href="$structpos.html" title="position of string" alt="" coords="153,106,198,134"/>
+<area shape="poly" id="edge4_Node000001_Node000004" title=" " alt="" coords="189,145,211,185,237,226,259,251,254,250,233,229,206,188,187,150"/>
+<area shape="rect" id="Node000005" href="$structdiag__engine.html" title=" " alt="" coords="221,106,322,134"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="273,148,274,252,269,250,269,151"/>
+<area shape="rect" id="Node000006" href="$structdiag__entry.html" title=" " alt="" coords="226,5,316,33"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="273,46,274,106,269,104,270,51"/>
+<area shape="rect" id="Node000007" href="$structinclude__node.html" title=" " alt="" coords="346,106,453,134"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="384,145,315,229,288,253,286,249,311,225,379,147"/>
+<area shape="poly" id="edge8_Node000007_Node000007" title=" " alt="" coords="469,110,480,120,471,129,454,132,453,127,469,124,474,120,468,115"/>
+<area shape="rect" id="Node000008" href="$structowned__filename.html" title=" " alt="" coords="551,106,680,134"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="594,144,542,190,509,212,475,230,437,243,398,253,325,264,325,258,397,248,436,238,473,225,507,207,539,186,589,146"/>
+<area shape="poly" id="edge10_Node000008_Node000008" title=" " alt="" coords="695,110,706,120,698,128,680,132,679,126,696,124,701,120,694,116"/>
 </map>

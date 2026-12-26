@@ -1,20 +1,22 @@
 <map id="src/utils/diag.c" name="src/utils/diag.c">
-<area shape="rect" id="Node000001" title="Diagnostic engine implementation." alt="" coords="233,5,349,31"/>
-<area shape="rect" id="Node000002" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="5,79,100,104"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="254,33,105,77,104,72,252,28"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="59,152,126,177"/>
-<area shape="poly" id="edge7_Node000001_Node000003" title=" " alt="" coords="257,33,212,53,165,81,134,111,110,142,106,138,130,107,162,77,209,48,255,28"/>
-<area shape="rect" id="Node000004" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="175,79,290,104"/>
-<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="284,33,253,70,249,67,280,29"/>
-<area shape="rect" id="Node000007" title=" " alt="" coords="314,79,389,104"/>
-<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="303,29,335,66,331,70,299,33"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="413,79,484,104"/>
-<area shape="poly" id="edge8_Node000001_Node000008" title=" " alt="" coords="318,28,412,71,410,75,316,33"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="508,79,579,104"/>
-<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="333,28,495,74,494,79,331,33"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="62,103,82,139,77,141,57,106"/>
-<area shape="rect" id="Node000005" title=" " alt="" coords="171,152,255,177"/>
-<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="232,105,222,140,217,138,227,104"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="279,152,354,177"/>
-<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="248,102,294,141,291,145,244,106"/>
+<area shape="rect" id="Node000001" title="Diagnostic engine implementation." alt="" coords="135,5,250,33"/>
+<area shape="rect" id="Node000002" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="37,81,130,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="171,35,117,74,114,70,175,32"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,157,71,184"/>
+<area shape="poly" id="edge9_Node000001_Node000003" title=" " alt="" coords="132,26,106,34,76,44,49,60,27,82,21,96,20,111,28,143,22,143,15,112,16,95,22,80,45,56,73,40,104,29,137,23"/>
+<area shape="rect" id="Node000004" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="256,81,370,109"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="215,31,281,72,276,73,214,36"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="111,157,181,184"/>
+<area shape="poly" id="edge10_Node000001_Node000005" title=" " alt="" coords="191,32,157,143,152,140,186,34"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="204,157,274,184"/>
+<area shape="poly" id="edge11_Node000001_Node000006" title=" " alt="" coords="198,31,233,142,228,141,195,35"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="394,81,468,109"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="236,31,382,76,377,79,235,36"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="77,108,56,145,52,142,73,111"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="285,109,191,153,189,148,280,110"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="302,108,264,148,262,143,297,110"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="396,157,480,184"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="336,107,406,149,400,149,334,112"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="299,157,372,184"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="318,107,329,143,324,141,315,111"/>
 </map>

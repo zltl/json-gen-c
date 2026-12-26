@@ -1,19 +1,21 @@
 <map id="src/utils/json_context.c" name="src/utils/json_context.c">
-<area shape="rect" id="Node000001" title="Implementation of thread&#45;safe JSON parsing context." alt="" coords="210,5,381,31"/>
-<area shape="rect" id="Node000002" href="$json__context_8h.html" title="Thread&#45;safe context structure for JSON parsing." alt="" coords="41,79,158,104"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="265,33,145,76,143,71,263,28"/>
-<area shape="rect" id="Node000007" href="$error__codes_8h.html" title="Unified error code definitions for json&#45;gen&#45;c." alt="" coords="183,79,293,104"/>
-<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="288,33,258,70,254,66,284,29"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="317,79,388,104"/>
-<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="307,29,337,66,333,70,303,33"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="412,79,483,104"/>
-<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="321,28,411,70,409,75,319,33"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="5,152,76,177"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="92,106,61,143,57,140,88,103"/>
-<area shape="rect" id="Node000004" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="101,152,215,177"/>
-<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="111,103,142,140,138,143,107,106"/>
-<area shape="rect" id="Node000005" title=" " alt="" coords="64,225,148,251"/>
-<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="152,179,125,216,120,213,147,176"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="173,225,247,251"/>
-<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="169,176,196,213,191,216,164,179"/>
+<area shape="rect" id="Node000001" title="Implementation of thread&#45;safe JSON parsing context." alt="" coords="266,5,436,33"/>
+<area shape="rect" id="Node000002" href="$json__context_8h.html" title="Thread&#45;safe context structure for JSON parsing." alt="" coords="172,81,288,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="327,35,266,75,263,71,332,32"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="233,232,302,260"/>
+<area shape="poly" id="edge9_Node000001_Node000005" title=" " alt="" coords="350,32,333,100,303,185,285,221,281,217,298,183,328,98,346,35"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="336,232,406,260"/>
+<area shape="poly" id="edge10_Node000001_Node000006" title=" " alt="" coords="355,32,371,217,366,216,350,35"/>
+<area shape="rect" id="Node000009" href="$error__codes_8h.html" title="Unified error code definitions for json&#45;gen&#45;c." alt="" coords="414,81,523,109"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="373,31,438,73,433,73,372,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="219,157,289,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="235,107,248,142,242,141,233,112"/>
+<area shape="rect" id="Node000004" href="$compat_8h.html" title="Cross&#45;platform compatibility abstractions for Windows and POSIX." alt="" coords="81,157,195,184"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="216,108,168,149,164,145,211,111"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="162,182,234,224,229,225,160,187"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="180,182,324,228,319,231,179,188"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="103,232,186,260"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="141,183,145,218,140,216,137,187"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="5,232,79,260"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="123,184,73,225,70,221,118,186"/>
 </map>

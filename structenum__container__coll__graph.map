@@ -1,6 +1,6 @@
 <map id="enum_container" name="enum_container">
-<area shape="rect" id="Node000001" title="structure to store a parsed enum definition." alt="" coords="5,93,132,119"/>
-<area shape="rect" id="Node000002" href="$structenum__value.html" title="structure to store a single enum value (name&#45;index pair). Enum values are stored as a linked list." alt="" coords="17,5,120,31"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="71,45,71,93,66,93,66,45"/>
-<area shape="poly" id="edge2_Node000002_Node000002" title=" " alt="" coords="135,9,147,18,138,26,120,29,120,23,136,21,141,18,132,14"/>
+<area shape="rect" id="Node000001" title="structure to store a parsed enum definition." alt="" coords="5,106,132,134"/>
+<area shape="rect" id="Node000002" href="$structenum__value.html" title="structure to store a single enum value (name&#45;index pair). Enum values are stored as a linked list." alt="" coords="18,5,119,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="71,47,71,106,66,105,66,50"/>
+<area shape="poly" id="edge2_Node000002_Node000002" title=" " alt="" coords="135,9,146,19,138,28,121,31,119,26,135,23,141,19,135,15"/>
 </map>

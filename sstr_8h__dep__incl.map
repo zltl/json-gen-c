@@ -1,53 +1,53 @@
 <map id="src/utils/sstr.h" name="src/utils/sstr.h">
-<area shape="rect" id="Node000001" title="sstr_t are objects that represent sequences of characters." alt="" coords="845,5,957,31"/>
-<area shape="rect" id="Node000002" href="$compat__check_8c.html" title="Schema compatibility checker implementation." alt="" coords="954,233,1157,258"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="971,18,1014,23,1060,34,1105,51,1146,77,1171,99,1187,123,1192,149,1182,179,1166,199,1145,214,1101,235,1099,230,1143,210,1162,195,1177,176,1186,149,1182,125,1167,103,1143,81,1103,56,1058,39,1013,28,970,23"/>
-<area shape="rect" id="Node000003" href="$gencode_8h.html" title="generate json manipulate codes." alt="" coords="338,152,509,177"/>
-<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="831,24,768,30,695,40,618,57,544,81,512,97,482,117,437,154,434,150,479,113,510,93,542,76,617,51,694,35,767,25,830,19"/>
-<area shape="rect" id="Node000004" href="$gencode__cbor_8c.html" title="Generate CBOR pack/unpack C code from parsed schema." alt="" coords="405,225,564,265"/>
-<area shape="poly" id="edge8_Node000001_Node000004" title=" " alt="" coords="831,26,701,39,547,63,473,80,409,100,359,125,341,139,328,153,323,166,323,177,329,188,339,197,369,214,406,226,404,231,367,219,335,202,324,191,318,179,318,165,324,151,337,135,356,120,407,95,472,75,546,58,700,34,831,21"/>
-<area shape="rect" id="Node000005" href="$gencode__cpp_8c.html" title="Generate a C++ wrapper header (.gen.hpp) providing RAII classes around the generated C structs,..." alt="" coords="588,225,747,265"/>
-<area shape="poly" id="edge9_Node000001_Node000005" title=" " alt="" coords="897,45,873,111,853,147,826,179,786,208,742,228,740,223,783,203,823,175,849,144,868,108,892,43"/>
-<area shape="rect" id="Node000006" href="$gencode__go_8c.html" title="Generate a Go source file (.go) with native encoding/json&#45;compatible structs and type&#45;safe enums from..." alt="" coords="5,233,199,258"/>
-<area shape="poly" id="edge10_Node000001_Node000006" title=" " alt="" coords="831,25,573,44,440,60,386,70,346,81,273,116,206,160,152,203,116,235,112,231,148,199,203,156,270,111,344,76,385,65,439,55,572,38,831,20"/>
-<area shape="rect" id="Node000007" href="$gencode__msgpack_8c.html" title="Generate MessagePack pack/unpack C code from parsed schema." alt="" coords="771,225,929,265"/>
-<area shape="poly" id="edge11_Node000001_Node000007" title=" " alt="" coords="971,31,1048,53,1087,67,1122,84,1149,104,1167,126,1171,152,1157,179,1075,200,930,231,929,225,1074,195,1154,175,1165,151,1162,128,1146,108,1119,89,1085,72,1046,58,970,36"/>
-<area shape="rect" id="Node000008" href="$gencode__rust_8c.html" title="Generate a Rust module (.rs) with native serde&#45;compatible structs and enums from the parsed schema...." alt="" coords="223,225,381,265"/>
-<area shape="poly" id="edge12_Node000001_Node000008" title=" " alt="" coords="831,25,722,31,595,41,476,58,428,69,392,81,366,95,347,109,332,127,318,153,306,191,304,226,299,225,301,190,313,151,328,124,344,105,363,90,390,76,426,64,475,53,594,36,722,25,831,19"/>
-<area shape="rect" id="Node000009" href="$lsp__jsonrpc_8h_source.html" title=" " alt="" coords="939,79,1092,104"/>
-<area shape="poly" id="edge13_Node000001_Node000009" title=" " alt="" coords="932,35,998,76,995,81,929,40"/>
-<area shape="rect" id="Node000010" href="$struct__parse_8c.html" title="parse struct definition file." alt="" coords="1231,233,1408,258"/>
-<area shape="poly" id="edge14_Node000001_Node000010" title=" " alt="" coords="971,16,1048,19,1140,28,1239,46,1288,59,1335,76,1379,94,1418,114,1432,127,1441,142,1442,159,1435,179,1420,198,1400,214,1359,235,1357,230,1398,209,1416,194,1430,176,1437,158,1436,143,1428,130,1415,119,1377,99,1333,81,1286,64,1238,51,1139,33,1047,24,970,21"/>
-<area shape="rect" id="Node000011" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float, double, sstr_t), arrays,..." alt="" coords="634,152,813,177"/>
-<area shape="poly" id="edge15_Node000001_Node000011" title=" " alt="" coords="877,42,739,154,736,150,874,38"/>
-<area shape="rect" id="Node000012" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="555,79,711,104"/>
-<area shape="poly" id="edge23_Node000001_Node000012" title=" " alt="" coords="845,37,677,81,675,76,843,32"/>
-<area shape="rect" id="Node000014" href="$io_8h.html" title="File operation helper functions." alt="" coords="1319,152,1421,177"/>
-<area shape="poly" id="edge34_Node000001_Node000014" title=" " alt="" coords="971,21,1153,39,1240,55,1276,65,1302,76,1324,93,1342,113,1366,150,1362,153,1338,116,1320,97,1299,81,1274,70,1239,61,1152,45,970,26"/>
-<area shape="rect" id="Node000015" href="$sstr_8c.html" title="Implementation of the sstr.h header file." alt="" coords="1496,79,1607,104"/>
-<area shape="poly" id="edge36_Node000001_Node000015" title=" " alt="" coords="970,23,1196,44,1477,76,1496,79,1496,84,1476,81,1195,50,970,28"/>
-<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="443,187,472,224,468,227,439,190"/>
-<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="473,179,609,223,608,228,471,184"/>
-<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="364,183,149,235,148,230,363,178"/>
-<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="505,177,760,223,771,225,770,230,759,228,504,182"/>
-<area shape="poly" id="edge7_Node000003_Node000008" title=" " alt="" coords="395,187,333,227,330,223,392,183"/>
-<area shape="poly" id="edge16_Node000011_Node000002" title=" " alt="" coords="785,178,1008,230,1006,235,784,183"/>
-<area shape="poly" id="edge17_Node000011_Node000004" title=" " alt="" coords="677,184,543,228,541,223,675,179"/>
-<area shape="poly" id="edge18_Node000011_Node000005" title=" " alt="" coords="709,190,683,227,679,224,705,187"/>
-<area shape="poly" id="edge19_Node000011_Node000006" title=" " alt="" coords="620,179,430,200,210,228,165,235,164,230,210,223,429,194,620,174"/>
-<area shape="poly" id="edge20_Node000011_Node000007" title=" " alt="" coords="755,182,821,223,818,227,752,187"/>
-<area shape="poly" id="edge21_Node000011_Node000008" title=" " alt="" coords="644,182,393,228,382,230,381,225,392,223,643,177"/>
-<area shape="poly" id="edge22_Node000011_Node000010" title=" " alt="" coords="824,176,1233,230,1232,235,823,182"/>
-<area shape="poly" id="edge26_Node000012_Node000003" title=" " alt="" coords="587,111,458,154,456,149,585,106"/>
-<area shape="poly" id="edge27_Node000012_Node000004" title=" " alt="" coords="614,116,505,227,501,223,610,112"/>
-<area shape="poly" id="edge28_Node000012_Node000005" title=" " alt="" coords="627,118,622,146,625,177,636,202,652,224,648,227,632,205,619,178,616,146,622,117"/>
-<area shape="poly" id="edge29_Node000012_Node000006" title=" " alt="" coords="541,106,428,125,307,155,254,173,203,196,124,235,122,230,201,191,252,169,305,149,427,119,540,101"/>
-<area shape="poly" id="edge30_Node000012_Node000007" title=" " alt="" coords="725,100,779,117,804,132,827,150,839,168,847,188,853,225,847,226,841,189,834,170,823,154,801,136,777,122,724,105"/>
-<area shape="poly" id="edge31_Node000012_Node000008" title=" " alt="" coords="542,102,416,121,362,135,342,144,328,154,316,170,309,188,304,226,299,225,304,187,311,167,324,150,340,140,361,130,415,115,541,97"/>
-<area shape="poly" id="edge32_Node000012_Node000010" title=" " alt="" coords="725,90,817,93,926,103,1042,120,1156,149,1201,167,1243,190,1305,230,1303,235,1240,194,1198,172,1155,155,1041,126,925,108,816,98,725,95"/>
-<area shape="poly" id="edge33_Node000012_Node000011" title=" " alt="" coords="660,110,710,150,707,154,657,115"/>
-<area shape="rect" id="Node000013" href="$compat__check_8h.html" title="Schema compatibility checker — compares two parsed schemas and reports safe vs. breaking changes." alt="" coords="939,152,1143,177"/>
-<area shape="poly" id="edge24_Node000012_Node000013" title=" " alt="" coords="712,104,975,149,974,155,711,109"/>
-<area shape="poly" id="edge25_Node000013_Node000002" title=" " alt="" coords="1048,190,1056,232,1051,233,1043,191"/>
-<area shape="poly" id="edge35_Node000014_Node000010" title=" " alt="" coords="1357,190,1329,234,1325,231,1353,187"/>
+<area shape="rect" id="Node000001" title="sstr_t are objects that represent sequences of characters." alt="" coords="844,5,956,33"/>
+<area shape="rect" id="Node000002" href="$compat__check_8c.html" title="Schema compatibility checker implementation." alt="" coords="952,241,1155,268"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="971,21,1013,27,1057,38,1100,55,1139,79,1165,102,1183,127,1189,155,1179,186,1163,205,1144,221,1101,243,1099,238,1141,217,1159,202,1174,183,1183,154,1178,129,1161,106,1136,83,1098,59,1055,43,1012,32,972,26"/>
+<area shape="rect" id="Node000003" href="$gencode_8h.html" title="generate json manipulate codes." alt="" coords="338,157,508,184"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="827,24,767,31,695,42,619,59,545,83,513,100,483,120,437,159,435,154,480,116,510,95,543,79,617,53,694,36,766,26,832,22"/>
+<area shape="rect" id="Node000004" href="$gencode__cbor_8c.html" title="Generate CBOR pack/unpack C code from parsed schema." alt="" coords="405,232,563,277"/>
+<area shape="poly" id="edge8_Node000001_Node000004" title=" " alt="" coords="826,26,699,42,545,66,472,84,408,105,358,130,340,143,328,158,323,171,328,183,340,195,361,207,418,232,413,232,359,212,337,199,323,186,318,171,323,155,337,139,356,125,406,100,471,79,544,61,698,36,832,25"/>
+<area shape="rect" id="Node000005" href="$gencode__cpp_8c.html" title="Generate a C++17 wrapper header (.gen.hpp) providing RAII classes around the generated C structs,..." alt="" coords="588,232,746,277"/>
+<area shape="poly" id="edge9_Node000001_Node000005" title=" " alt="" coords="896,47,873,116,852,153,826,186,788,214,746,234,744,229,785,210,822,182,848,150,868,114,892,50"/>
+<area shape="rect" id="Node000006" href="$gencode__go_8c.html" title="Generate a Go source file (.go) with native encoding/json&#45;compatible structs and type&#45;safe enums from..." alt="" coords="5,241,198,268"/>
+<area shape="poly" id="edge10_Node000001_Node000006" title=" " alt="" coords="827,25,570,45,437,61,383,72,342,83,270,119,205,165,152,209,116,243,113,238,148,205,202,160,268,115,341,79,382,67,436,56,569,40,832,23"/>
+<area shape="rect" id="Node000007" href="$gencode__msgpack_8c.html" title="Generate MessagePack pack/unpack C code from parsed schema." alt="" coords="770,232,929,277"/>
+<area shape="poly" id="edge11_Node000001_Node000007" title=" " alt="" coords="971,27,1038,45,1072,60,1103,79,1133,102,1156,128,1164,141,1166,156,1163,171,1154,186,1131,209,1108,223,1084,230,1059,231,1005,229,974,230,941,235,929,238,929,232,940,230,974,225,1005,224,1059,226,1083,224,1106,218,1128,205,1150,183,1158,169,1161,156,1158,143,1152,131,1129,106,1100,83,1070,65,1037,50,971,32"/>
+<area shape="rect" id="Node000008" href="$gencode__rust_8c.html" title="Generate a Rust module (.rs) with native serde&#45;compatible structs and enums from the parsed schema...." alt="" coords="222,232,381,277"/>
+<area shape="poly" id="edge12_Node000001_Node000008" title=" " alt="" coords="826,24,719,32,592,43,473,60,426,71,391,83,364,98,346,113,332,131,317,158,306,196,303,233,299,230,301,195,312,156,327,128,342,109,361,93,388,79,424,66,472,54,591,38,719,27,831,23"/>
+<area shape="rect" id="Node000009" href="$lsp__jsonrpc_8h_source.html" title=" " alt="" coords="937,81,1090,109"/>
+<area shape="poly" id="edge13_Node000001_Node000009" title=" " alt="" coords="934,39,996,81,991,80,933,44"/>
+<area shape="rect" id="Node000010" href="$struct__parse_8c.html" title="parse struct definition file." alt="" coords="1228,241,1404,268"/>
+<area shape="poly" id="edge14_Node000001_Node000010" title=" " alt="" coords="971,17,1048,20,1140,29,1237,48,1286,62,1332,79,1376,97,1415,119,1429,132,1438,148,1439,165,1432,186,1417,205,1399,221,1358,243,1356,238,1396,216,1413,201,1427,183,1434,165,1433,149,1425,135,1412,123,1374,102,1330,83,1284,67,1236,53,1139,35,1048,25,972,22"/>
+<area shape="rect" id="Node000011" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float,double, sstr_t), arrays,..." alt="" coords="634,157,812,184"/>
+<area shape="poly" id="edge15_Node000001_Node000011" title=" " alt="" coords="876,42,740,158,737,154,871,44"/>
+<area shape="rect" id="Node000012" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="556,81,711,109"/>
+<area shape="poly" id="edge23_Node000001_Node000012" title=" " alt="" coords="836,38,682,83,680,78,841,37"/>
+<area shape="rect" id="Node000014" href="$io_8h.html" title="File operation helper functions." alt="" coords="1317,157,1417,184"/>
+<area shape="poly" id="edge34_Node000001_Node000014" title=" " alt="" coords="971,22,1152,41,1238,57,1273,67,1299,79,1321,96,1339,116,1363,158,1358,155,1335,120,1317,100,1296,83,1271,72,1237,63,1151,47,972,28"/>
+<area shape="rect" id="Node000015" href="$sstr_8c.html" title="Implementation of the sstr.h header file." alt="" coords="1492,81,1602,109"/>
+<area shape="poly" id="edge36_Node000001_Node000015" title=" " alt="" coords="972,24,1196,45,1474,78,1494,84,1489,84,1473,84,1196,51,972,29"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="443,194,470,233,465,231,441,199"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="477,187,605,232,599,232,476,192"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="357,191,154,243,152,238,356,186"/>
+<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="516,185,758,230,772,235,767,235,757,235,516,190"/>
+<area shape="poly" id="edge7_Node000003_Node000008" title=" " alt="" coords="393,193,335,234,333,229,388,194"/>
+<area shape="poly" id="edge16_Node000011_Node000002" title=" " alt="" coords="791,186,1003,240,998,240,790,191"/>
+<area shape="poly" id="edge17_Node000011_Node000004" title=" " alt="" coords="673,189,548,234,547,229,668,190"/>
+<area shape="poly" id="edge18_Node000011_Node000005" title=" " alt="" coords="708,196,683,234,680,229,703,199"/>
+<area shape="poly" id="edge19_Node000011_Node000006" title=" " alt="" coords="616,182,429,206,211,235,166,243,165,238,210,230,428,200,622,181"/>
+<area shape="poly" id="edge20_Node000011_Node000007" title=" " alt="" coords="756,190,818,232,813,231,755,196"/>
+<area shape="poly" id="edge21_Node000011_Node000008" title=" " alt="" coords="634,187,394,235,382,238,381,232,393,230,628,188"/>
+<area shape="poly" id="edge22_Node000011_Node000010" title=" " alt="" coords="827,183,1167,230,1230,241,1225,241,1166,235,827,189"/>
+<area shape="poly" id="edge26_Node000012_Node000003" title=" " alt="" coords="584,113,461,159,460,154,579,115"/>
+<area shape="poly" id="edge27_Node000012_Node000004" title=" " alt="" coords="613,119,506,234,503,230,608,121"/>
+<area shape="poly" id="edge28_Node000012_Node000005" title=" " alt="" coords="627,121,623,153,625,184,636,209,651,233,646,231,632,211,620,185,617,153,623,125"/>
+<area shape="poly" id="edge29_Node000012_Node000006" title=" " alt="" coords="537,107,426,128,364,142,304,159,252,179,202,201,125,243,122,238,200,197,250,174,302,154,363,137,425,123,543,106"/>
+<area shape="poly" id="edge30_Node000012_Node000007" title=" " alt="" coords="727,104,780,122,805,136,826,155,839,173,846,193,852,234,847,230,841,195,834,175,822,158,801,141,778,127,726,109"/>
+<area shape="poly" id="edge31_Node000012_Node000008" title=" " alt="" coords="538,104,415,125,362,140,342,149,327,159,315,175,308,194,303,234,299,230,303,193,311,172,324,155,339,144,360,135,414,120,543,103"/>
+<area shape="poly" id="edge32_Node000012_Node000010" title=" " alt="" coords="727,93,818,96,926,106,1041,124,1153,154,1197,173,1239,196,1302,241,1297,240,1236,200,1195,177,1151,159,1040,130,925,111,818,102,727,98"/>
+<area shape="poly" id="edge33_Node000012_Node000011" title=" " alt="" coords="662,116,710,157,704,156,660,121"/>
+<area shape="rect" id="Node000013" href="$compat__check_8h.html" title="Schema compatibility checker — compares two parsed schemas and reports safe vs. breaking changes." alt="" coords="937,157,1140,184"/>
+<area shape="poly" id="edge24_Node000012_Node000013" title=" " alt="" coords="721,109,968,156,963,156,721,115"/>
+<area shape="poly" id="edge25_Node000013_Node000002" title=" " alt="" coords="1046,198,1053,242,1049,239,1042,202"/>
+<area shape="poly" id="edge35_Node000014_Node000010" title=" " alt="" coords="1353,197,1326,243,1323,238,1348,199"/>
 </map>

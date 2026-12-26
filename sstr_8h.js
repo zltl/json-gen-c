@@ -10,6 +10,7 @@ var sstr_8h =
     [ "sstr_append_double_str", "sstr_8h.html#a8dc643913e16315be6847da9b19e4664", null ],
     [ "sstr_append_float_str", "sstr_8h.html#a79ddf1f3fe7fc4448a4137157e42aa2f", null ],
     [ "sstr_append_indent", "sstr_8h.html#abd1c074e4c7d2d69a4f3c9f52c8600f6", null ],
+    [ "sstr_append_int64_str", "sstr_8h.html#a673509cdb5463b1ad857fc945b40653c", null ],
     [ "sstr_append_int_str", "sstr_8h.html#afa5dc9a3c19614c5cec61b530762c8af", null ],
     [ "sstr_append_long_str", "sstr_8h.html#a7d8ee8186100ac02b9e14b0c66bb739c", null ],
     [ "sstr_append_of", "sstr_8h.html#ab55b8f697e21006921e191ca25dbcec5", null ],

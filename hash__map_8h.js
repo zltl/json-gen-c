@@ -3,7 +3,6 @@ var hash__map_8h =
     [ "hash_map_entry", "structhash__map__entry.html", null ],
     [ "hash_map", "structhash__map.html", null ],
     [ "HASH_MAP_OK", "hash__map_8h.html#a55b8653db565b087bbc30967f751fc02", null ],
-    [ "hash", "hash__map_8h.html#ac80cee8e5e8252e80714f61598e301ac", null ],
     [ "hash_map_delete", "hash__map_8h.html#a9cf226b52b989d7f1bbe47a596be147a", null ],
     [ "hash_map_entry_free", "hash__map_8h.html#ae22714ac3d8f5833c2e439775c62cd75", null ],
     [ "hash_map_entry_new", "hash__map_8h.html#a371c122ed72ba12a31fd5deae0a1a599", null ],

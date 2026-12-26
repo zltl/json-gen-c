@@ -2,11 +2,7 @@ var diag_8h =
 [
     [ "diag_entry", "structdiag__entry.html", null ],
     [ "diag_engine", "structdiag__engine.html", null ],
-    [ "diag_severity", "diag_8h.html#a99d5b1c815779e8cef37923a81971ca2", [
-      [ "DIAG_ERROR", "diag_8h.html#a99d5b1c815779e8cef37923a81971ca2a8afcdbb3d2c89c506789ac37d22d8d3f", null ],
-      [ "DIAG_WARNING", "diag_8h.html#a99d5b1c815779e8cef37923a81971ca2a4d0d13f3012b5edaf694ede6f6e0fe1a", null ],
-      [ "DIAG_NOTE", "diag_8h.html#a99d5b1c815779e8cef37923a81971ca2a7e63f34cb341ea05222c3d1ea11b7307", null ]
-    ] ],
+    [ "diag_severity", "diag_8h.html#a99d5b1c815779e8cef37923a81971ca2", null ],
     [ "diag_emit", "diag_8h.html#a4cfb48bb0694e49f926707b8d4aebdca", null ],
     [ "diag_engine_free", "diag_8h.html#a13ba0c92327df716d0aa3c6a5f75e77f", null ],
     [ "diag_engine_new", "diag_8h.html#a984de7af0bfffded4fead8918fa9e8e6", null ],

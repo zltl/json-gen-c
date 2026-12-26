@@ -1,31 +1,31 @@
 <map id="src/utils/sstr.c" name="src/utils/sstr.c">
-<area shape="rect" id="Node000001" title="Implementation of the sstr.h header file." alt="" coords="377,5,487,31"/>
-<area shape="rect" id="Node000002" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="163,79,221,104"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="394,33,234,80,233,75,393,28"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="5,152,80,177"/>
-<area shape="poly" id="edge9_Node000001_Node000003" title=" " alt="" coords="377,24,324,29,262,39,197,56,136,81,94,111,62,143,58,140,91,106,133,76,196,51,261,34,323,24,376,19"/>
-<area shape="rect" id="Node000004" title=" " alt="" coords="104,152,179,177"/>
-<area shape="poly" id="edge11_Node000001_Node000004" title=" " alt="" coords="377,26,315,33,248,44,189,60,167,69,153,80,145,93,140,108,140,138,134,138,135,107,140,91,149,77,165,65,187,55,247,39,314,28,376,21"/>
-<area shape="rect" id="Node000005" title=" " alt="" coords="203,152,285,177"/>
-<area shape="poly" id="edge10_Node000001_Node000005" title=" " alt="" coords="407,33,366,53,324,81,291,112,263,143,259,139,287,108,321,77,364,49,404,28"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="310,152,381,177"/>
-<area shape="poly" id="edge12_Node000001_Node000006" title=" " alt="" coords="398,33,364,52,349,64,337,80,332,94,331,109,337,138,332,139,326,109,327,93,332,77,345,61,361,47,395,28"/>
-<area shape="rect" id="Node000007" title=" " alt="" coords="347,79,421,104"/>
-<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="426,33,402,69,397,66,422,30"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="446,79,517,104"/>
-<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="442,29,468,66,463,69,438,33"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="541,79,611,104"/>
-<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="456,28,541,70,539,75,454,33"/>
-<area shape="rect" id="Node000010" title=" " alt="" coords="636,79,703,104"/>
-<area shape="poly" id="edge13_Node000001_Node000010" title=" " alt="" coords="471,28,624,74,622,79,469,33"/>
-<area shape="rect" id="Node000011" title=" " alt="" coords="727,79,798,104"/>
-<area shape="poly" id="edge14_Node000001_Node000011" title=" " alt="" coords="488,28,714,76,713,81,487,33"/>
-<area shape="rect" id="Node000012" title=" " alt="" coords="822,79,893,104"/>
-<area shape="poly" id="edge15_Node000001_Node000012" title=" " alt="" coords="488,24,630,45,809,76,808,81,629,50,487,29"/>
-<area shape="rect" id="Node000013" title=" " alt="" coords="917,79,981,104"/>
-<area shape="poly" id="edge16_Node000001_Node000013" title=" " alt="" coords="488,21,669,40,785,56,904,76,903,81,784,61,668,46,487,27"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="169,106,81,148,78,144,167,102"/>
-<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="186,106,160,142,155,139,181,103"/>
-<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="203,103,230,139,225,142,198,106"/>
-<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="218,102,309,144,307,149,216,106"/>
+<area shape="rect" id="Node000001" title="Implementation of the sstr.h header file." alt="" coords="374,5,484,33"/>
+<area shape="rect" id="Node000002" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="162,81,219,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="384,35,234,83,233,78,389,32"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,157,80,184"/>
+<area shape="poly" id="edge9_Node000001_Node000003" title=" " alt="" coords="371,23,321,30,259,40,194,58,133,83,94,113,63,146,59,142,90,109,131,79,193,53,258,35,320,25,376,22"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="103,157,176,184"/>
+<area shape="poly" id="edge11_Node000001_Node000004" title=" " alt="" coords="371,26,313,35,247,46,189,62,167,72,152,83,144,96,140,110,138,143,133,140,134,110,139,93,149,79,164,67,187,57,245,41,312,30,376,24"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="200,157,282,184"/>
+<area shape="poly" id="edge10_Node000001_Node000005" title=" " alt="" coords="403,33,363,56,323,83,289,115,261,147,258,143,285,111,320,79,360,52,398,35"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="306,157,376,184"/>
+<area shape="poly" id="edge12_Node000001_Node000006" title=" " alt="" coords="394,32,361,55,347,67,336,82,330,96,329,111,333,143,329,141,324,112,325,95,331,80,343,64,358,50,389,35"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="344,81,418,109"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="423,32,400,70,396,66,418,35"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="442,81,512,109"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="439,31,463,69,458,67,437,36"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="535,81,606,109"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="455,31,534,74,529,74,454,36"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="630,81,695,109"/>
+<area shape="poly" id="edge13_Node000001_Node000010" title=" " alt="" coords="471,31,618,78,613,79,471,36"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="720,81,789,109"/>
+<area shape="poly" id="edge14_Node000001_Node000011" title=" " alt="" coords="485,29,707,80,702,81,485,34"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="813,81,883,109"/>
+<area shape="poly" id="edge15_Node000001_Node000012" title=" " alt="" coords="485,25,624,46,800,80,795,81,623,51,485,30"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="907,81,970,109"/>
+<area shape="poly" id="edge16_Node000001_Node000013" title=" " alt="" coords="485,22,662,41,775,57,894,81,889,81,774,63,662,47,485,28"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="166,111,83,152,81,147,162,107"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="184,108,159,146,156,142,179,111"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="201,107,226,144,221,143,198,112"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="218,107,303,149,298,150,217,112"/>
 </map>

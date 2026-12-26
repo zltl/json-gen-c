@@ -1,31 +1,31 @@
 <map id="src/compat/compat_check.c" name="src/compat/compat_check.c">
-<area shape="rect" id="Node000001" title="Schema compatibility checker implementation." alt="" coords="301,5,504,31"/>
-<area shape="rect" id="Node000002" href="$compat__check_8h.html" title="Schema compatibility checker — compares two parsed schemas and reports safe vs. breaking changes." alt="" coords="5,79,187,104"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="354,33,160,78,158,73,353,28"/>
-<area shape="rect" id="Node000005" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="326,225,415,251"/>
-<area shape="poly" id="edge17_Node000001_Node000005" title=" " alt="" coords="404,31,377,212,372,211,398,31"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="493,225,560,251"/>
-<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="424,29,454,48,488,75,521,110,546,151,550,167,550,184,542,214,536,212,545,183,545,168,542,153,517,113,485,79,451,52,422,33"/>
-<area shape="rect" id="Node000010" title=" " alt="" coords="607,79,678,104"/>
-<area shape="poly" id="edge10_Node000001_Node000010" title=" " alt="" coords="442,28,595,73,593,78,440,33"/>
-<area shape="rect" id="Node000011" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float, double, sstr_t), arrays,..." alt="" coords="211,79,365,104"/>
-<area shape="poly" id="edge11_Node000001_Node000011" title=" " alt="" coords="386,33,320,74,317,69,383,28"/>
-<area shape="rect" id="Node000003" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="117,152,251,177"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="112,102,161,141,157,145,108,106"/>
-<area shape="rect" id="Node000004" title=" " alt="" coords="188,299,263,324"/>
-<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="190,177,221,285,216,286,185,179"/>
-<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="215,175,328,218,327,223,213,180"/>
-<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="348,253,262,295,260,290,346,248"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="489,299,564,324"/>
-<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="397,248,490,290,488,295,395,253"/>
-<area shape="rect" id="Node000007" title=" " alt="" coords="287,299,369,324"/>
-<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="366,252,344,288,340,286,361,250"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="394,299,465,324"/>
-<area shape="poly" id="edge8_Node000005_Node000008" title=" " alt="" coords="382,249,413,287,409,290,378,253"/>
-<area shape="poly" id="edge15_Node000011_Node000003" title=" " alt="" coords="273,106,214,146,211,142,270,102"/>
-<area shape="poly" id="edge12_Node000011_Node000004" title=" " alt="" coords="287,105,235,286,230,284,282,104"/>
-<area shape="poly" id="edge16_Node000011_Node000005" title=" " alt="" coords="297,103,360,212,355,215,292,106"/>
-<area shape="rect" id="Node000012" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="437,152,531,177"/>
-<area shape="poly" id="edge13_Node000011_Node000012" title=" " alt="" coords="320,102,440,145,438,150,319,107"/>
-<area shape="poly" id="edge14_Node000012_Node000009" title=" " alt="" coords="493,176,515,212,511,215,489,179"/>
+<area shape="rect" id="Node000001" title="Schema compatibility checker implementation." alt="" coords="301,5,503,33"/>
+<area shape="rect" id="Node000002" href="$compat__check_8h.html" title="Schema compatibility checker — compares two parsed schemas and reports safe vs. breaking changes." alt="" coords="5,81,186,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="345,36,166,79,164,74,349,31"/>
+<area shape="rect" id="Node000005" href="$sstr_8h.html" title="sstr_t are objects that represent sequences of characters." alt="" coords="325,232,413,260"/>
+<area shape="poly" id="edge17_Node000001_Node000005" title=" " alt="" coords="402,32,375,218,371,216,398,35"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="491,232,556,260"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="424,31,454,52,487,80,519,115,543,156,547,172,547,188,539,220,535,216,542,188,542,172,538,158,515,118,484,84,451,56,424,36"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="603,81,673,109"/>
+<area shape="poly" id="edge10_Node000001_Node000010" title=" " alt="" coords="444,31,591,77,586,79,444,36"/>
+<area shape="rect" id="Node000011" href="$struct__parse_8h.html" title="Parse struct definitions. Support scalar types(int, long, float,double, sstr_t), arrays,..." alt="" coords="210,81,365,109"/>
+<area shape="poly" id="edge11_Node000001_Node000011" title=" " alt="" coords="380,35,322,75,319,70,384,32"/>
+<area shape="rect" id="Node000003" href="$hash__map_8h.html" title="A simple hash_map implementation." alt="" coords="117,157,250,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="111,107,159,146,154,148,111,112"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="188,308,262,336"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="189,183,220,293,215,293,185,186"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="217,182,325,226,320,227,216,188"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="346,260,265,303,263,298,340,261"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="485,308,559,336"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="397,258,484,301,479,301,396,263"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="286,308,367,336"/>
+<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="364,259,343,297,340,293,359,262"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="391,308,461,336"/>
+<area shape="poly" id="edge8_Node000005_Node000008" title=" " alt="" coords="380,258,409,297,404,295,378,263"/>
+<area shape="poly" id="edge15_Node000011_Node000003" title=" " alt="" coords="267,111,216,150,212,146,271,108"/>
+<area shape="poly" id="edge12_Node000011_Node000004" title=" " alt="" coords="286,108,235,294,230,292,281,110"/>
+<area shape="poly" id="edge16_Node000011_Node000005" title=" " alt="" coords="296,107,357,219,352,219,293,111"/>
+<area shape="rect" id="Node000012" href="$diag_8h.html" title="Diagnostic engine for clang&#45;style error reporting." alt="" coords="436,157,529,184"/>
+<area shape="poly" id="edge13_Node000011_Node000012" title=" " alt="" coords="322,107,436,150,431,152,322,112"/>
+<area shape="poly" id="edge14_Node000012_Node000009" title=" " alt="" coords="491,182,511,219,506,218,488,187"/>
 </map>
