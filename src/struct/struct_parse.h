@@ -69,6 +69,9 @@ struct enum_value {
     int index;
     // 1 if value is deprecated, 0 otherwise
     int is_deprecated;
+    // source position where the value was defined
+    int line;
+    int col;
     struct enum_value* next;
 };
 
@@ -96,6 +99,9 @@ struct oneof_variant {
     int index;                // 0-based variant index
     // 1 if variant is deprecated, 0 otherwise
     int is_deprecated;
+    // source position where the variant was defined
+    int line;
+    int col;
     struct oneof_variant* next;
 };
 
@@ -142,6 +148,8 @@ struct struct_field {
     sstr_t json_name;
     // default value literal (NULL means no default)
     sstr_t default_value;
+    // token type of default value (TOKEN_INTEGER, TOKEN_FLOAT, TOKEN_STRING, TOKEN_IDENTIFY)
+    int default_token_type;
     // 1 if field has a declared default value
     int has_default;
     // 1 if field is deprecated, 0 otherwise
@@ -184,6 +192,12 @@ struct include_node {
     struct include_node* parent;
 };
 
+// linked list of parser-owned filename strings (so container->filename never dangles)
+struct owned_filename {
+    char* path;
+    struct owned_filename* next;
+};
+
 /**
  * @brief parser context
  *
@@ -203,6 +217,10 @@ struct struct_parser {
     struct diag_engine *diag;
     // include stack for circular include detection (linked list, not owned)
     struct include_node* include_stack;
+    // owned filename pool (freed in struct_parser_free)
+    struct owned_filename* owned_filenames;
+    // pointer to top-level parser's owned_filenames head (for sub-parsers)
+    struct owned_filename** owned_filenames_root;
 };
 
 // token types of struct definitions, return by next_token()
@@ -217,6 +235,7 @@ struct struct_parser {
 #define TOKEN_AT '@'
 #define TOKEN_EQUAL '='
 #define TOKEN_STRING 4
+#define TOKEN_ANGLE_STRING 5
 #define TOKEN_IDENTIFY 1
 #define TOKEN_INTEGER 2
 #define TOKEN_FLOAT 3

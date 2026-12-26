@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "utils/compat.h"
 #include "utils/getopt_compat.h"
 
 #include "compat/compat_check.h"
@@ -22,73 +23,79 @@ enum output_format {
 };
 
 /**
+ * @brief Join directory path and filename cleanly without duplicate slashes.
+ */
+static sstr_t join_path(const char *dir, const char *filename) {
+    sstr_t path = sstr(dir);
+    if (path == NULL) return NULL;
+    size_t len = sstr_length(path);
+    if (len > 0 && !compat_is_path_sep(sstr_cstr(path)[len - 1])) {
+        sstr_append_of(path, "/", 1);
+    }
+    sstr_append_cstr(path, filename);
+    return path;
+}
+
+/**
  * @brief Display usage information
  * @param stream Output stream (stdout or stderr)
  */
 static void usage(FILE *stream) {
     fprintf(stream,
-        "Usage: json-gen-c -out <output_dir> -in <input_file> [--format json|msgpack|cbor] [--cpp-wrapper] [--rust] [--go]\n"
+        "Usage: json-gen-c -in <input_file> [-out <output_dir>] [options]\n"
         "       json-gen-c --check-compat <old_schema> <new_schema>\n"
         "       json-gen-c --lsp\n"
-        "Generate serialization C code from struct definition.\n\n"
+        "Generate serialization code from .json-gen-c schema definitions.\n\n"
         "Options:\n"
-        "    -in <input_file>     Specify the input struct definition file.\n"
-        "    -out <output_dir>    Specify the output codes location, default to current directory\n"
-        "    --format <format>    Output format: json (default), msgpack, or cbor\n"
-        "    --cpp-wrapper        Also generate a C++ wrapper header (.gen.hpp)\n"
-        "    --rust               Also generate a Rust module (.gen.rs) with serde derives\n"
-        "    --go                 Also generate a Go source file (.gen.go)\n"
-        "    --check-compat       Compare two schemas and report compatibility.\n"
-        "    --lsp                Run as Language Server Protocol (LSP) server.\n"
-        "    -h, --help           Show this help message\n"
-        "    -v, --version        Show version information\n\n"
-        "json-gen-c document: https://github.com/zltl/json-gen-c\n"
-        "Report bugs to: https://github.com/zltl/json-gen-c/issues\n");
+        "    -in <input_file>       Input schema file (use '-' for stdin)\n"
+        "    -out <output_dir>      Output directory (created if missing, default: '.')\n"
+        "    --format <format>      C output format: json (default), msgpack, or cbor\n"
+        "    --cpp-wrapper          Also generate a C++17 RAII wrapper header (.gen.hpp)\n"
+        "    --rust                 Also generate a Rust serde module (.gen.rs)\n"
+        "    --go                   Also generate a Go source file (.gen.go)\n"
+        "    --go-package <name>    Go package name for --go output (default: gen)\n"
+        "    --validate-only        Parse and validate schema without generating files\n"
+        "    --check-compat <old> <new>\n"
+        "                           Compare two schemas and report compatibility\n"
+        "    --lsp                  Run as Language Server Protocol (LSP) server\n"
+        "    -h, --help             Show this help message\n"
+        "    -v, --version          Show version information\n\n"
+        "Documentation: https://zltl.github.io/json-gen-c/\n"
+        "Report bugs:   https://github.com/zltl/json-gen-c/issues\n");
 }
 
 /**
  * @brief Command line options structure
  */
 struct options {
-    char *input_file;      /**< Input struct definition file path */
-    char *output_path;     /**< Output directory path */
-    char *compat_old;      /**< Old schema for --check-compat */
-    char *compat_new;      /**< New schema for --check-compat */
+    char *input_file;          /**< Input struct definition file path */
+    char *output_path;         /**< Output directory path */
+    char *compat_old;          /**< Old schema for --check-compat */
+    char *compat_new;          /**< New schema for --check-compat */
+    const char *go_package;    /**< Go package name for --go */
     enum output_format format; /**< Output serialization format */
-    int cpp_wrapper;       /**< Generate C++ wrapper header (.gen.hpp) */
-    int rust_gen;          /**< Generate Rust module (.gen.rs) */
-    int go_gen;            /**< Generate Go source file (.gen.go) */
-    int lsp_mode;          /**< Run as LSP server */
+    int format_explicit;       /**< Whether --format was explicitly provided */
+    int cpp_wrapper;           /**< Generate C++ wrapper header (.gen.hpp) */
+    int rust_gen;              /**< Generate Rust module (.gen.rs) */
+    int go_gen;                /**< Generate Go source file (.gen.go) */
+    int validate_only;         /**< Validate schema only, no codegen */
+    int lsp_mode;              /**< Run as LSP server */
+    int check_compat_mode;     /**< Run schema compatibility check */
+};
+
+enum long_only_opt {
+    OPT_CHECK_COMPAT = 1000,
+    OPT_LSP = 1001,
+    OPT_GO_PACKAGE = 1002,
+    OPT_VALIDATE_ONLY = 1003,
 };
 
 /**
  * @brief Parse command line options
- * @param argc Argument count
- * @param argv Argument vector
- * @param options Output options structure
- * @return JSON_GEN_SUCCESS on success, error code on failure
  */
 static json_gen_error_t options_parse(int argc, char **argv, struct options *options) {
     if (options == NULL) {
         return JSON_GEN_ERROR_INVALID_PARAM;
-    }
-
-    /* Handle --check-compat before getopt (it takes two positional args). */
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--check-compat") == 0) {
-            if (i + 2 >= argc) {
-                fprintf(stderr, "Error: --check-compat requires two arguments: "
-                                "<old_schema> <new_schema>\n");
-                return JSON_GEN_ERROR_INVALID_PARAM;
-            }
-            options->compat_old = argv[i + 1];
-            options->compat_new = argv[i + 2];
-            return JSON_GEN_SUCCESS;
-        }
-        if (strcmp(argv[i], "--lsp") == 0) {
-            options->lsp_mode = 1;
-            return JSON_GEN_SUCCESS;
-        }
     }
 
     static struct option long_options[] = {
@@ -98,6 +105,10 @@ static json_gen_error_t options_parse(int argc, char **argv, struct options *opt
         {"cpp-wrapper", no_argument, 0, 'c'},
         {"rust", no_argument, 0, 'r'},
         {"go", no_argument, 0, 'g'},
+        {"go-package", required_argument, 0, OPT_GO_PACKAGE},
+        {"validate-only", no_argument, 0, OPT_VALIDATE_ONLY},
+        {"check-compat", no_argument, 0, OPT_CHECK_COMPAT},
+        {"lsp", no_argument, 0, OPT_LSP},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'v'},
         {0, 0, 0, 0}
@@ -106,7 +117,6 @@ static json_gen_error_t options_parse(int argc, char **argv, struct options *opt
     int c;
     int option_index = 0;
 
-    // Reset getopt index
     optind = 1;
 
     while ((c = getopt_long_only(argc, argv, "i:o:f:chvrg", long_options, &option_index)) != -1) {
@@ -118,6 +128,7 @@ static json_gen_error_t options_parse(int argc, char **argv, struct options *opt
                 options->output_path = optarg;
                 break;
             case 'f':
+                options->format_explicit = 1;
                 if (strcmp(optarg, "json") == 0) {
                     options->format = FORMAT_JSON;
                 } else if (strcmp(optarg, "msgpack") == 0) {
@@ -138,49 +149,74 @@ static json_gen_error_t options_parse(int argc, char **argv, struct options *opt
             case 'g':
                 options->go_gen = 1;
                 break;
+            case OPT_GO_PACKAGE:
+                if (optarg[0] == '\0') {
+                    fprintf(stderr, "Error: --go-package cannot be empty\n");
+                    return JSON_GEN_ERROR_INVALID_PARAM;
+                }
+                options->go_package = optarg;
+                break;
+            case OPT_VALIDATE_ONLY:
+                options->validate_only = 1;
+                break;
+            case OPT_CHECK_COMPAT:
+                options->check_compat_mode = 1;
+                break;
+            case OPT_LSP:
+                options->lsp_mode = 1;
+                break;
             case 'h':
                 usage(stdout);
-                exit(JSON_GEN_SUCCESS);
+                exit(0);
             case 'v':
                 printf("json-gen-c %s\n", JSON_GEN_C_VERSION);
-                exit(JSON_GEN_SUCCESS);
+                exit(0);
             case '?':
-                // getopt_long_only prints error message to stderr automatically
-                return JSON_GEN_ERROR_INVALID_PARAM;
             default:
                 return JSON_GEN_ERROR_INVALID_PARAM;
         }
     }
-    
-    // Set default output path if not specified
-    if (options->output_path == NULL) {
-        options->output_path = "./";
+
+    if (options->check_compat_mode) {
+        if (argc - optind != 2) {
+            fprintf(stderr, "Error: --check-compat requires exactly two arguments: "
+                            "<old_schema> <new_schema>\n");
+            return JSON_GEN_ERROR_INVALID_PARAM;
+        }
+        options->compat_old = argv[optind];
+        options->compat_new = argv[optind + 1];
+        return JSON_GEN_SUCCESS;
     }
-    
+
+    if (optind < argc) {
+        fprintf(stderr, "Error: unexpected positional argument '%s'\n", argv[optind]);
+        return JSON_GEN_ERROR_INVALID_PARAM;
+    }
+
+    if (options->output_path == NULL) {
+        options->output_path = ".";
+    }
+    if (options->go_package == NULL) {
+        options->go_package = "gen";
+    }
+
     return JSON_GEN_SUCCESS;
 }
 
 /**
  * @brief Clean up resources and exit
- * @param content Content string to free (can be NULL)
- * @param parser Parser to free (can be NULL)
- * @param source Source string to free (can be NULL)
- * @param head Header string to free (can be NULL)
- * @param exit_code Exit code to return
  */
-static void cleanup_and_exit(sstr_t content, struct struct_parser *parser, 
-                           sstr_t source, sstr_t head, int exit_code) {
-    if (content) sstr_free(content);
+static void cleanup_and_exit(sstr_t content, struct struct_parser *parser,
+                             sstr_t source, sstr_t head, int exit_code) {
     if (parser) struct_parser_free(parser);
+    if (content) sstr_free(content);
     if (source) sstr_free(source);
     if (head) sstr_free(head);
     exit(exit_code);
 }
 
 /**
- * @brief Parse a schema file into a parser context.
- * @param path File path.
- * @param parser Output parser (must be pre-created).
+ * @brief Parse and validate a schema file into a parser context.
  * @return 0 on success, non-zero on failure.
  */
 static int parse_schema_file(const char *path, struct struct_parser *parser) {
@@ -197,14 +233,22 @@ static int parse_schema_file(const char *path, struct struct_parser *parser) {
     root_inc.parent = NULL;
     parser->include_stack = &root_inc;
     int r = struct_parser_parse(parser, content);
+    if (r == 0) {
+        r = struct_parser_validate(parser);
+    }
+    /* Clear pointers into local stack/content before freeing content */
+    parser->include_stack = NULL;
+    if (parser->diag) {
+        parser->diag->source = NULL;
+        parser->diag->source_len = 0;
+    }
     sstr_free(content);
-    if (r < 0) return -1;
-    return struct_parser_validate(parser);
+    return r;
 }
 
 /**
  * @brief Run the --check-compat workflow.
- * @return 0 if schemas are compatible, 1 if breaking changes, 2+ on error.
+ * @return 0 if schemas are compatible, 1 if breaking changes, 2 on error.
  */
 static int run_compat_check(const char *old_path, const char *new_path) {
     struct struct_parser *old_p = struct_parser_new();
@@ -236,18 +280,18 @@ static int run_compat_check(const char *old_path, const char *new_path) {
 }
 
 int main(int argc, char **argv) {
-    // Initialize options structure
-    struct options options = {NULL, NULL, NULL, NULL, FORMAT_JSON, 0, 0, 0, 0};
-    
-    // Parse command line options
+    struct options options;
+    memset(&options, 0, sizeof(options));
+    options.format = FORMAT_JSON;
+
     json_gen_error_t result = options_parse(argc, argv, &options);
     if (result != JSON_GEN_SUCCESS) {
         usage(stderr);
-        return result;
+        return 1;
     }
 
     /* --check-compat mode: compare two schemas and exit. */
-    if (options.compat_old != NULL) {
+    if (options.check_compat_mode) {
         return run_compat_check(options.compat_old, options.compat_new);
     }
 
@@ -255,35 +299,34 @@ int main(int argc, char **argv) {
     if (options.lsp_mode) {
         return lsp_server_run();
     }
-    
+
     // Validate required input file parameter
     if (options.input_file == NULL) {
         fprintf(stderr, "Error: input file is required\n");
         usage(stderr);
-        return JSON_GEN_ERROR_INVALID_PARAM;
+        return 1;
     }
 
     // Read content of input file
     sstr_t content = sstr_new();
     if (content == NULL) {
         fprintf(stderr, "Error: failed to allocate memory for content\n");
-        return JSON_GEN_ERROR_MEMORY;
+        return 1;
     }
-    
+
     int r = read_file(options.input_file, content);
     if (r != 0) {
         fprintf(stderr, "Error: failed to read file '%s'\n", options.input_file);
-        cleanup_and_exit(content, NULL, NULL, NULL, JSON_GEN_ERROR_FILE_IO);
+        cleanup_and_exit(content, NULL, NULL, NULL, 1);
     }
 
     // Create new parser
     struct struct_parser *parser = struct_parser_new();
     if (parser == NULL) {
         fprintf(stderr, "Error: failed to create parser\n");
-        cleanup_and_exit(content, NULL, NULL, NULL, JSON_GEN_ERROR_MEMORY);
+        cleanup_and_exit(content, NULL, NULL, NULL, 1);
     }
     parser->name = options.input_file;
-    // Set up include stack with the root file for circular detection
     struct include_node root_include;
     root_include.path = options.input_file;
     root_include.parent = NULL;
@@ -292,130 +335,148 @@ int main(int argc, char **argv) {
     // Parse the struct definition
     r = struct_parser_parse(parser, content);
     if (r < 0) {
-        // Diagnostics already printed by the parser's diag engine
-        cleanup_and_exit(content, parser, NULL, NULL, JSON_GEN_ERROR_PARSE);
+        cleanup_and_exit(content, parser, NULL, NULL, 1);
     }
 
     // Validate schema before code generation
     r = struct_parser_validate(parser);
     if (r < 0) {
-        cleanup_and_exit(content, parser, NULL, NULL, JSON_GEN_ERROR_PARSE);
+        cleanup_and_exit(content, parser, NULL, NULL, 1);
     }
 
-    // Generate output code based on selected format
-    sstr_t source = sstr_new();
-    sstr_t head = sstr_new();
-    if (source == NULL || head == NULL) {
-        fprintf(stderr, "Error: failed to allocate memory for output generation\n");
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
+    if (options.validate_only) {
+        printf("Schema validation succeeded\n");
+        struct_parser_free(parser);
+        sstr_free(content);
+        return 0;
     }
 
-    const char *out_c_name;
-    const char *out_h_name;
+    // Ensure output directory exists
+    if (ensure_dir(options.output_path) != 0) {
+        fprintf(stderr, "Error: failed to create output directory '%s'\n",
+                options.output_path);
+        cleanup_and_exit(content, parser, NULL, NULL, 1);
+    }
 
-    if (options.format == FORMAT_MSGPACK) {
-        r = gencode_msgpack_source(parser->struct_map, parser->enum_map,
-                                   parser->oneof_map, source, head);
-        out_c_name = OUTPUT_MSGPACK_C_FILENAME;
-        out_h_name = OUTPUT_MSGPACK_H_FILENAME;
-    } else if (options.format == FORMAT_CBOR) {
-        r = gencode_cbor_source(parser->struct_map, parser->enum_map,
-                                parser->oneof_map, source, head);
-        out_c_name = OUTPUT_CBOR_C_FILENAME;
-        out_h_name = OUTPUT_CBOR_H_FILENAME;
-    } else {
-        r = gencode_source(parser->struct_map, parser->enum_map,
-                           parser->oneof_map, source, head);
-        out_c_name = OUTPUT_C_FILENAME;
-        out_h_name = OUTPUT_H_FILENAME;
-    }
-    if (r < 0) {
-        fprintf(stderr, "Error: code generation failed\n");
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_GENERAL);
-    }
-    
-    // Write output files with proper error checking
-    sstr_t out_c_file = sstr(options.output_path);
-    sstr_t out_h_file = sstr(options.output_path);
-    if (out_c_file == NULL || out_h_file == NULL) {
-        fprintf(stderr, "Error: failed to allocate memory for file paths\n");
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
-    }
-    
-    sstr_append_of(out_c_file, "/", 1);
-    sstr_append_of(out_c_file, out_c_name, strlen(out_c_name));
-    sstr_append_of(out_h_file, "/", 1);
-    sstr_append_of(out_h_file, out_h_name, strlen(out_h_name));
-    
-    if (write_file(sstr_cstr(out_c_file), source) != 0) {
-        fprintf(stderr, "Error: failed to write output C file '%s'\n", sstr_cstr(out_c_file));
+    // Generate C code unless only non-C targets (--rust / --go) were requested
+    // without an explicit --format or --cpp-wrapper flag.
+    int emit_c = (!options.rust_gen && !options.go_gen) ||
+                 options.cpp_wrapper || options.format_explicit;
+
+    sstr_t source = NULL;
+    sstr_t head = NULL;
+    const char *out_c_name = OUTPUT_C_FILENAME;
+    const char *out_h_name = OUTPUT_H_FILENAME;
+
+    if (emit_c) {
+        source = sstr_new();
+        head = sstr_new();
+        if (source == NULL || head == NULL) {
+            fprintf(stderr, "Error: failed to allocate memory for output generation\n");
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        if (options.format == FORMAT_MSGPACK) {
+            r = gencode_msgpack_source(parser->struct_map, parser->enum_map,
+                                       parser->oneof_map, source, head);
+            out_c_name = OUTPUT_MSGPACK_C_FILENAME;
+            out_h_name = OUTPUT_MSGPACK_H_FILENAME;
+        } else if (options.format == FORMAT_CBOR) {
+            r = gencode_cbor_source(parser->struct_map, parser->enum_map,
+                                    parser->oneof_map, source, head);
+            out_c_name = OUTPUT_CBOR_C_FILENAME;
+            out_h_name = OUTPUT_CBOR_H_FILENAME;
+        } else {
+            r = gencode_source(parser->struct_map, parser->enum_map,
+                               parser->oneof_map, source, head);
+            out_c_name = OUTPUT_C_FILENAME;
+            out_h_name = OUTPUT_H_FILENAME;
+        }
+        if (r < 0) {
+            fprintf(stderr, "Error: code generation failed\n");
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        // Write output files
+        sstr_t out_c_file = join_path(options.output_path, out_c_name);
+        sstr_t out_h_file = join_path(options.output_path, out_h_name);
+        if (out_c_file == NULL || out_h_file == NULL) {
+            fprintf(stderr, "Error: failed to allocate memory for file paths\n");
+            sstr_free(out_c_file);
+            sstr_free(out_h_file);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        if (write_file(sstr_cstr(out_c_file), source) != 0) {
+            fprintf(stderr, "Error: failed to write output C file '%s'\n", sstr_cstr(out_c_file));
+            sstr_free(out_c_file);
+            sstr_free(out_h_file);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        if (write_file(sstr_cstr(out_h_file), head) != 0) {
+            fprintf(stderr, "Error: failed to write output header file '%s'\n", sstr_cstr(out_h_file));
+            sstr_free(out_c_file);
+            sstr_free(out_h_file);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
         sstr_free(out_c_file);
         sstr_free(out_h_file);
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
-    }
-    
-    if (write_file(sstr_cstr(out_h_file), head) != 0) {
-        fprintf(stderr, "Error: failed to write output header file '%s'\n", sstr_cstr(out_h_file));
-        sstr_free(out_c_file);
-        sstr_free(out_h_file);
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
-    }
-    
-    sstr_free(out_c_file);
-    sstr_free(out_h_file);
-    // Write utility files (sstr.h, sstr.c) with error checking
-    sstr_t source_ext = sstr(options.output_path);
-    sstr_t head_ext = sstr(options.output_path);
-    if (source_ext == NULL || head_ext == NULL) {
-        fprintf(stderr, "Error: failed to allocate memory for utility file paths\n");
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
-    }
-    
-    sstr_append_cstr(source_ext, "/sstr.c");
-    sstr_append_cstr(head_ext, "/sstr.h");
-    
-    // Include utility source code
+
+        // Write utility files (sstr.h, sstr.c)
+        sstr_t source_ext = join_path(options.output_path, "sstr.c");
+        sstr_t head_ext = join_path(options.output_path, "sstr.h");
+        if (source_ext == NULL || head_ext == NULL) {
+            fprintf(stderr, "Error: failed to allocate memory for utility file paths\n");
+            sstr_free(source_ext);
+            sstr_free(head_ext);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
 #include "extra_codes_sstr.inc"
-    sstr_t source_ext_c = sstr_of(sstr_c, sstr_c_len);
-    sstr_t head_ext_h = sstr_of(sstr_h, sstr_h_len);
-    
-    if (source_ext_c == NULL || head_ext_h == NULL) {
-        fprintf(stderr, "Error: failed to create utility file content\n");
-        sstr_free(source_ext);
-        sstr_free(head_ext);
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
-    }
-    
-    if (write_file(sstr_cstr(source_ext), source_ext_c) != 0) {
-        fprintf(stderr, "Error: failed to write sstr.c file\n");
+        sstr_t source_ext_c = sstr_of(sstr_c, sstr_c_len);
+        sstr_t head_ext_h = sstr_of(sstr_h, sstr_h_len);
+
+        if (source_ext_c == NULL || head_ext_h == NULL) {
+            fprintf(stderr, "Error: failed to create utility file content\n");
+            sstr_free(source_ext_c);
+            sstr_free(head_ext_h);
+            sstr_free(source_ext);
+            sstr_free(head_ext);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        if (write_file(sstr_cstr(source_ext), source_ext_c) != 0) {
+            fprintf(stderr, "Error: failed to write sstr.c file\n");
+            sstr_free(source_ext_c);
+            sstr_free(head_ext_h);
+            sstr_free(source_ext);
+            sstr_free(head_ext);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
+        if (write_file(sstr_cstr(head_ext), head_ext_h) != 0) {
+            fprintf(stderr, "Error: failed to write sstr.h file\n");
+            sstr_free(source_ext_c);
+            sstr_free(head_ext_h);
+            sstr_free(source_ext);
+            sstr_free(head_ext);
+            cleanup_and_exit(content, parser, source, head, 1);
+        }
+
         sstr_free(source_ext_c);
         sstr_free(head_ext_h);
         sstr_free(source_ext);
         sstr_free(head_ext);
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
     }
-    
-    if (write_file(sstr_cstr(head_ext), head_ext_h) != 0) {
-        fprintf(stderr, "Error: failed to write sstr.h file\n");
-        sstr_free(source_ext_c);
-        sstr_free(head_ext_h);
-        sstr_free(source_ext);
-        sstr_free(head_ext);
-        cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
-    }
-    
-    // Clean up utility file resources
-    sstr_free(source_ext_c);
-    sstr_free(head_ext_h);
-    sstr_free(source_ext);
-    sstr_free(head_ext);
 
     // Generate C++ wrapper header if requested
     if (options.cpp_wrapper) {
         sstr_t cpp_header = sstr_new();
         if (cpp_header == NULL) {
             fprintf(stderr, "Error: failed to allocate memory for C++ wrapper\n");
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         r = gencode_cpp_wrapper(parser->struct_map, parser->enum_map,
                                 parser->oneof_map, out_h_name,
@@ -423,17 +484,15 @@ int main(int argc, char **argv) {
         if (r < 0) {
             fprintf(stderr, "Error: C++ wrapper generation failed\n");
             sstr_free(cpp_header);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_GENERAL);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
-        sstr_t cpp_path = sstr(options.output_path);
-        sstr_append_of(cpp_path, "/", 1);
-        sstr_append_cstr(cpp_path, OUTPUT_CPP_FILENAME);
-        if (write_file(sstr_cstr(cpp_path), cpp_header) != 0) {
+        sstr_t cpp_path = join_path(options.output_path, OUTPUT_CPP_FILENAME);
+        if (cpp_path == NULL || write_file(sstr_cstr(cpp_path), cpp_header) != 0) {
             fprintf(stderr, "Error: failed to write C++ wrapper '%s'\n",
-                    sstr_cstr(cpp_path));
+                    cpp_path ? sstr_cstr(cpp_path) : OUTPUT_CPP_FILENAME);
             sstr_free(cpp_path);
             sstr_free(cpp_header);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         sstr_free(cpp_path);
         sstr_free(cpp_header);
@@ -444,62 +503,58 @@ int main(int argc, char **argv) {
         sstr_t rust_src = sstr_new();
         if (rust_src == NULL) {
             fprintf(stderr, "Error: failed to allocate memory for Rust module\n");
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         r = gencode_rust(parser->struct_map, parser->enum_map,
                          parser->oneof_map, rust_src);
         if (r < 0) {
             fprintf(stderr, "Error: Rust code generation failed\n");
             sstr_free(rust_src);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_GENERAL);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
-        sstr_t rust_path = sstr(options.output_path);
-        sstr_append_of(rust_path, "/", 1);
-        sstr_append_cstr(rust_path, OUTPUT_RUST_FILENAME);
-        if (write_file(sstr_cstr(rust_path), rust_src) != 0) {
+        sstr_t rust_path = join_path(options.output_path, OUTPUT_RUST_FILENAME);
+        if (rust_path == NULL || write_file(sstr_cstr(rust_path), rust_src) != 0) {
             fprintf(stderr, "Error: failed to write Rust module '%s'\n",
-                    sstr_cstr(rust_path));
+                    rust_path ? sstr_cstr(rust_path) : OUTPUT_RUST_FILENAME);
             sstr_free(rust_path);
             sstr_free(rust_src);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         sstr_free(rust_path);
         sstr_free(rust_src);
     }
 
+    // Generate Go source if requested
     if (options.go_gen) {
         sstr_t go_src = sstr_new();
         if (go_src == NULL) {
             fprintf(stderr, "Error: failed to allocate memory for Go source\n");
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_MEMORY);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         r = gencode_go(parser->struct_map, parser->enum_map,
-                       parser->oneof_map, "gen", go_src);
+                       parser->oneof_map, options.go_package, go_src);
         if (r < 0) {
             fprintf(stderr, "Error: Go code generation failed\n");
             sstr_free(go_src);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_GENERAL);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
-        sstr_t go_path = sstr(options.output_path);
-        sstr_append_of(go_path, "/", 1);
-        sstr_append_cstr(go_path, OUTPUT_GO_FILENAME);
-        if (write_file(sstr_cstr(go_path), go_src) != 0) {
+        sstr_t go_path = join_path(options.output_path, OUTPUT_GO_FILENAME);
+        if (go_path == NULL || write_file(sstr_cstr(go_path), go_src) != 0) {
             fprintf(stderr, "Error: failed to write Go source '%s'\n",
-                    sstr_cstr(go_path));
+                    go_path ? sstr_cstr(go_path) : OUTPUT_GO_FILENAME);
             sstr_free(go_path);
             sstr_free(go_src);
-            cleanup_and_exit(content, parser, source, head, JSON_GEN_ERROR_FILE_IO);
+            cleanup_and_exit(content, parser, source, head, 1);
         }
         sstr_free(go_path);
         sstr_free(go_src);
     }
 
-    // Clean up main resources
+    struct_parser_free(parser);
     sstr_free(source);
     sstr_free(head);
-    struct_parser_free(parser);
     sstr_free(content);
 
     printf("Code generation completed successfully\n");
-    return JSON_GEN_SUCCESS;
+    return 0;
 }

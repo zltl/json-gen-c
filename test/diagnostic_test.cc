@@ -49,7 +49,7 @@ TEST_F(DiagEngineTest, NewEngineIsEmpty) {
 
 TEST_F(DiagEngineTest, NewEngineStoresMetadata) {
     EXPECT_STREQ(filename, engine->filename);
-    EXPECT_EQ(source, engine->source);
+    EXPECT_STREQ(source, engine->source);
     EXPECT_EQ(source_len, engine->source_len);
 }
 
@@ -736,11 +736,17 @@ TEST_F(SchemaValidationTest, UndefinedMapValueStructRef) {
     EXPECT_LT(r, 0);
 }
 
-TEST_F(SchemaValidationTest, SelfReferencingStructNoError) {
-    // Self-reference exists in struct_map, so validation passes.
-    // Circular dependency is caught later by gencode.
+TEST_F(SchemaValidationTest, SelfReferencingByValueIsError) {
+    // Direct by-value self-recursion cannot compile in C and is rejected.
     int r = parse_and_validate(
         "struct Node { int val; Node child; }");
+    EXPECT_LT(r, 0);
+}
+
+TEST_F(SchemaValidationTest, SelfReferencingDynamicArrayValid) {
+    // Dynamic array uses a pointer, breaking the by-value cycle.
+    int r = parse_and_validate(
+        "struct Node { int val; Node children[]; }");
     EXPECT_EQ(0, r);
 }
 

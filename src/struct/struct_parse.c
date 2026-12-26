@@ -5,6 +5,8 @@
 #include "struct/struct_parse.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +47,7 @@ static struct struct_field* struct_field_new(sstr_t name, int type,
     field->is_nullable = 0;
     field->json_name = NULL;
     field->default_value = NULL;
+    field->default_token_type = 0;
     field->has_default = 0;
     field->is_deprecated = 0;
     field->line = 0;
@@ -56,6 +59,7 @@ static void struct_field_free(struct struct_field* field) {
     if (field) {
         sstr_free(field->name);
         sstr_free(field->type_name);
+        sstr_free(field->map_value_type_name);
         sstr_free(field->json_name);
         sstr_free(field->default_value);
     }
@@ -199,8 +203,34 @@ struct struct_parser* struct_parser_new() {
     parser->name = NULL;
     parser->diag = NULL;
     parser->include_stack = NULL;
+    parser->owned_filenames = NULL;
+    parser->owned_filenames_root = &parser->owned_filenames;
 
     return parser;
+}
+
+static const char* parser_intern_filename(struct struct_parser* parser,
+                                          const char* path) {
+    if (parser == NULL || path == NULL) return NULL;
+    struct owned_filename** root =
+        parser->owned_filenames_root ? parser->owned_filenames_root
+                                     : &parser->owned_filenames;
+    for (struct owned_filename* n = *root; n; n = n->next) {
+        if (strcmp(n->path, path) == 0) {
+            return n->path;
+        }
+    }
+    struct owned_filename* node =
+        (struct owned_filename*)malloc(sizeof(struct owned_filename));
+    if (node == NULL) return path;
+    node->path = compat_strdup(path);
+    if (node->path == NULL) {
+        free(node);
+        return path;
+    }
+    node->next = *root;
+    *root = node;
+    return node->path;
 }
 
 void struct_parser_free(struct struct_parser* parser) {
@@ -211,6 +241,13 @@ void struct_parser_free(struct struct_parser* parser) {
         if (parser->diag) {
             diag_engine_free(parser->diag);
             parser->diag = NULL;
+        }
+        struct owned_filename* fn = parser->owned_filenames;
+        while (fn) {
+            struct owned_filename* next = fn->next;
+            free(fn->path);
+            free(fn);
+            fn = next;
         }
         free(parser);
     }
@@ -240,26 +277,113 @@ static void ptoken(struct struct_parser* parser, struct struct_token* token) {
         return;
     }
 
-    if (tk == TOKEN_IDENTIFY || tk == TOKEN_INTEGER || tk == TOKEN_FLOAT) {
-        printf("TOKEN>\'%s\', file=%s, line=%d, col=%d\n", parser->name,
-               sstr_cstr(token->txt), parser->pos.line, parser->pos.col);
+    if (tk == TOKEN_IDENTIFY || tk == TOKEN_INTEGER || tk == TOKEN_FLOAT ||
+        tk == TOKEN_STRING || tk == TOKEN_ANGLE_STRING) {
+        printf("TOKEN>\'%s\', file=%s, line=%d, col=%d\n",
+               token->txt ? sstr_cstr(token->txt) : "",
+               parser->name ? parser->name : "<input>",
+               parser->pos.line, parser->pos.col);
     } else {
-        printf("TOKEN>\'%c\', file=%s, line=%d, col=%d\n", tk, parser->name,
+        printf("TOKEN>\'%c\', file=%s, line=%d, col=%d\n", tk,
+               parser->name ? parser->name : "<input>",
                parser->pos.line, parser->pos.col);
     }
 #endif  // JSON_DEUBG
 }
 
+static int scan_number_literal(struct struct_parser* parser, const char* data,
+                               long length, long start_pos,
+                               struct struct_token* token) {
+    long i = start_pos;
+    int is_float = 0;
+    int is_hex = 0;
+
+    if (i < length && (data[i] == '-' || data[i] == '+')) {
+        i++;
+    }
+    if (i >= length || !isdigit((unsigned char)data[i])) {
+        token->type = TOKEN_ERROR;
+        parser->pos.offset = start_pos + 1;
+        return TOKEN_ERROR;
+    }
+
+    if (data[i] == '0' && i + 1 < length &&
+        (data[i + 1] == 'x' || data[i + 1] == 'X')) {
+        is_hex = 1;
+        i += 2;
+        long hex_start = i;
+        while (i < length && isxdigit((unsigned char)data[i])) {
+            i++;
+        }
+        if (i == hex_start) {
+            token->type = TOKEN_ERROR;
+            parser->pos.offset = i;
+            return TOKEN_ERROR;
+        }
+    } else {
+        while (i < length && isdigit((unsigned char)data[i])) {
+            i++;
+        }
+        if (i < length && data[i] == '.') {
+            is_float = 1;
+            i++;
+            long frac_start = i;
+            while (i < length && isdigit((unsigned char)data[i])) {
+                i++;
+            }
+            if (i == frac_start) {
+                /* Reject trailing dot like "1." */
+                token->type = TOKEN_ERROR;
+                parser->pos.offset = i;
+                return TOKEN_ERROR;
+            }
+            if (i < length && data[i] == '.') {
+                /* Reject multi-dot floats like "1.2.3" */
+                while (i < length &&
+                       (isdigit((unsigned char)data[i]) || data[i] == '.')) {
+                    i++;
+                }
+                token->type = TOKEN_ERROR;
+                parser->pos.offset = i;
+                return TOKEN_ERROR;
+            }
+        }
+        if (i < length && (data[i] == 'e' || data[i] == 'E')) {
+            is_float = 1;
+            i++;
+            if (i < length && (data[i] == '+' || data[i] == '-')) {
+                i++;
+            }
+            long exp_start = i;
+            while (i < length && isdigit((unsigned char)data[i])) {
+                i++;
+            }
+            if (i == exp_start) {
+                token->type = TOKEN_ERROR;
+                parser->pos.offset = i;
+                return TOKEN_ERROR;
+            }
+        }
+    }
+
+    /* Update column: start_pos char was already counted by main loop */
+    parser->pos.col += (int)(i - start_pos - 1);
+    parser->pos.offset = i;
+    token->type = (is_float && !is_hex) ? TOKEN_FLOAT : TOKEN_INTEGER;
+    token->txt = sstr_of(data + start_pos, (size_t)(i - start_pos));
+    return token->type;
+}
+
 static int next_token_(struct struct_parser* parser, sstr_t content,
                        struct struct_token* token) {
     long i = 0;
-    if (parser->pos.offset >= (long)sstr_length(content)) {
-        parser->pos.offset++;
+    long length = (long)sstr_length(content);
+    if (parser->pos.offset >= length) {
+        parser->pos.offset = length;
         token->type = TOKEN_EOF;
         return TOKEN_EOF;
     }
     char* data = sstr_cstr(content);
-    long length = (long)sstr_length(content);
     for (i = parser->pos.offset; i < length; ++i) {
         parser->pos.offset = i;
 
@@ -283,35 +407,74 @@ static int next_token_(struct struct_parser* parser, sstr_t content,
                 parser->pos.offset = i + 1;
                 return TOKEN_SHARPE;
             case '\"': {
-                token->type = TOKEN_STRING;
                 parser->pos.offset = i + 1;
-                int start_pos = parser->pos.offset;
-                int end_pos = start_pos;
-                for (; end_pos < length; ++end_pos) {
+                long cur = parser->pos.offset;
+                sstr_t str = sstr_new();
+                if (str == NULL) {
+                    token->type = TOKEN_ERROR;
+                    return TOKEN_ERROR;
+                }
+                for (; cur < length; ++cur) {
+                    if (data[cur] == '\n') {
+                        parser->pos.line++;
+                        parser->pos.col = 0;
+                        sstr_free(str);
+                        token->type = TOKEN_ERROR;
+                        parser->pos.offset = cur + 1;
+                        return TOKEN_ERROR;
+                    }
                     parser->pos.col++;
-                    if (data[end_pos] == '\"') {
-                        parser->pos.offset = end_pos + 1;
-                        token->txt =
-                            sstr_of(data + start_pos, end_pos - start_pos);
+                    if (data[cur] == '\\' && cur + 1 < length) {
+                        cur++;
+                        parser->pos.col++;
+                        char esc = data[cur];
+                        switch (esc) {
+                            case '\"': sstr_append_of(str, "\"", 1); break;
+                            case '\\': sstr_append_of(str, "\\", 1); break;
+                            case '/':  sstr_append_of(str, "/", 1); break;
+                            case 'n':  sstr_append_of(str, "\n", 1); break;
+                            case 'r':  sstr_append_of(str, "\r", 1); break;
+                            case 't':  sstr_append_of(str, "\t", 1); break;
+                            case 'b':  sstr_append_of(str, "\b", 1); break;
+                            case 'f':  sstr_append_of(str, "\f", 1); break;
+                            default: {
+                                char pair[2] = { '\\', esc };
+                                sstr_append_of(str, pair, 2);
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if (data[cur] == '\"') {
+                        parser->pos.offset = cur + 1;
+                        token->type = TOKEN_STRING;
+                        token->txt = str;
                         return TOKEN_STRING;
                     }
+                    sstr_append_of(str, &data[cur], 1);
                 }
+                sstr_free(str);
                 token->type = TOKEN_ERROR;
-                parser->pos.offset = end_pos;
+                parser->pos.offset = cur;
                 return TOKEN_ERROR;
             }
             case '<': {
-                token->type = TOKEN_STRING;
                 parser->pos.offset = i + 1;
-                int start_pos = parser->pos.offset;
-                int end_pos = start_pos;
+                long start_pos = parser->pos.offset;
+                long end_pos = start_pos;
                 for (; end_pos < length; ++end_pos) {
-                    parser->pos.col++;
+                    if (data[end_pos] == '\n') {
+                        parser->pos.line++;
+                        parser->pos.col = 0;
+                    } else {
+                        parser->pos.col++;
+                    }
                     if (data[end_pos] == '>') {
                         parser->pos.offset = end_pos + 1;
-                        token->txt =
-                            sstr_of(data + start_pos, end_pos - start_pos);
-                        return TOKEN_STRING;
+                        token->type = TOKEN_ANGLE_STRING;
+                        token->txt = sstr_of(data + start_pos,
+                                             (size_t)(end_pos - start_pos));
+                        return TOKEN_ANGLE_STRING;
                     }
                 }
                 token->type = TOKEN_ERROR;
@@ -345,20 +508,29 @@ static int next_token_(struct struct_parser* parser, sstr_t content,
             case '/':
                 if (i + 1 < length && data[i + 1] == '/') {
                     i += 2;  // skip //
-                    // comment
                     while (i < length && data[i] != '\n') {
                         i++;
                     }
-                    parser->pos.col = 0;
-                    parser->pos.line++;
+                    if (i < length && data[i] == '\n') {
+                        parser->pos.col = 0;
+                        parser->pos.line++;
+                    }
                     parser->pos.offset = i;
                     continue;
                 } else if (i + 1 < length && data[i + 1] == '*') {
                     i += 2;  // skip /*
-                    // comment
                     parser->pos.col += 1;
-                    while (i + 1 < length &&
-                           (data[i] != '*' || data[i + 1] != '/')) {
+                    int closed = 0;
+                    while (i + 1 < length) {
+                        if (data[i] == '*' && data[i + 1] == '/') {
+                            closed = 1;
+                            /* Advance i to '/'; for-loop's ++i advances to the
+                             * character immediately after '/'. */
+                            i += 1;
+                            parser->pos.col += 2;
+                            parser->pos.offset = i + 1;
+                            break;
+                        }
                         if (data[i] == '\n') {
                             parser->pos.line++;
                             parser->pos.col = 0;
@@ -367,10 +539,16 @@ static int next_token_(struct struct_parser* parser, sstr_t content,
                         }
                         i++;
                     }
-                    i += 2;
-                    parser->pos.col += 2;
-                    parser->pos.offset = i;
+                    if (!closed) {
+                        parser->pos.offset = length;
+                        token->type = TOKEN_ERROR;
+                        return TOKEN_ERROR;
+                    }
                     continue;
+                } else {
+                    token->type = TOKEN_ERROR;
+                    parser->pos.offset = i + 1;
+                    return TOKEN_ERROR;
                 }
             case ' ':
             case '\t':
@@ -378,62 +556,39 @@ static int next_token_(struct struct_parser* parser, sstr_t content,
             case '\n':
                 continue;
             case '-':
-                // negative number literal: peek ahead for digit
-                if (i + 1 < length && isdigit(data[i + 1])) {
-                    long start_pos = i;
-                    i++;  // skip '-'
-                    parser->pos.col++;
-                    token->type = TOKEN_INTEGER;
-                    while (i < length && (isdigit(data[i]) || data[i] == '.')) {
-                        if (data[i] == '.') {
-                            token->type = TOKEN_FLOAT;
-                        }
-                        i++;
-                        parser->pos.col++;
-                    }
-                    token->txt = sstr_of(data + start_pos, i - start_pos);
-                    parser->pos.offset = i;
-                    return token->type;
+            case '+':
+                if (i + 1 < length && isdigit((unsigned char)data[i + 1])) {
+                    return scan_number_literal(parser, data, length, i, token);
                 }
                 token->type = TOKEN_ERROR;
                 parser->pos.offset = i + 1;
                 return TOKEN_ERROR;
             default:
                 break;
-                // identifier
+                // identifier or number
         }
         // get identifier or number
         long start_pos = i;
         parser->pos.offset = i;
-        if (isdigit(data[i])) {
-            // number literal (integer or float with '.')
-            token->type = TOKEN_INTEGER;
-            while (i < length && (isdigit(data[i]) || data[i] == '.')) {
-                if (data[i] == '.') {
-                    token->type = TOKEN_FLOAT;
-                }
-                i++;
-                parser->pos.col++;
-            }
-            token->txt = sstr_of(data + start_pos, i - start_pos);
-            parser->pos.offset = i;
-            return token->type;
+        if (isdigit((unsigned char)data[i])) {
+            return scan_number_literal(parser, data, length, start_pos, token);
         }
-        if (!isalpha(data[i]) && data[i] != '_') {
+        if (!isalpha((unsigned char)data[i]) && data[i] != '_') {
             token->type = TOKEN_ERROR;
             parser->pos.offset = i + 1;
             return TOKEN_ERROR;
         }
         token->type = TOKEN_IDENTIFY;
         parser->pos.col--;
-        while (i < length && (isalnum(data[i]) || data[i] == '_')) {
+        while (i < length && (isalnum((unsigned char)data[i]) || data[i] == '_')) {
             i++;
             parser->pos.col++;
         }
-        token->txt = sstr_of(data + start_pos, i - start_pos);
+        token->txt = sstr_of(data + start_pos, (size_t)(i - start_pos));
         parser->pos.offset = i;
         return TOKEN_IDENTIFY;
     }
+    parser->pos.offset = length;
     token->type = TOKEN_EOF;
     return TOKEN_EOF;
 }
@@ -455,9 +610,11 @@ static const char* token_type_str(struct struct_token* token) {
         case TOKEN_SHARPE:
             return "#";
         case TOKEN_STRING:
-            return sstr_cstr(token->txt);
+        case TOKEN_ANGLE_STRING:
         case TOKEN_IDENTIFY:
-            return sstr_cstr(token->txt);
+        case TOKEN_INTEGER:
+        case TOKEN_FLOAT:
+            return token->txt ? sstr_cstr(token->txt) : "";
         case TOKEN_LEFT_BRACE:
             return "{";
         case TOKEN_RIGHT_BRACE:
@@ -531,7 +688,96 @@ static void skip_to_top_level(struct struct_parser* parser, sstr_t content,
     }
 }
 
-// '#include "filename"'
+/* Normalize a file path by collapsing ".", "..", and redundant separators. */
+static sstr_t normalize_path(const char* raw) {
+    sstr_t out = sstr_new();
+    if (out == NULL || raw == NULL) return out;
+
+    size_t len = strlen(raw);
+    int is_abs = (len > 0 && compat_is_path_sep(raw[0]));
+#ifdef _WIN32
+    char drive[3] = {0, 0, 0};
+    size_t pos = 0;
+    if (len >= 2 && isalpha((unsigned char)raw[0]) && raw[1] == ':') {
+        drive[0] = raw[0];
+        drive[1] = ':';
+        pos = 2;
+        if (pos < len && compat_is_path_sep(raw[pos])) {
+            is_abs = 1;
+            pos++;
+        }
+    } else if (is_abs) {
+        pos = 1;
+    }
+#else
+    size_t pos = is_abs ? 1 : 0;
+#endif
+
+    const char** segs = (const char**)malloc((len + 2) * sizeof(const char*));
+    size_t* seglens = (size_t*)malloc((len + 2) * sizeof(size_t));
+    if (segs == NULL || seglens == NULL) {
+        free(segs);
+        free(seglens);
+        sstr_append_cstr(out, raw);
+        return out;
+    }
+    size_t nseg = 0;
+
+    while (pos < len) {
+        while (pos < len && compat_is_path_sep(raw[pos])) pos++;
+        if (pos >= len) break;
+        size_t start = pos;
+        while (pos < len && !compat_is_path_sep(raw[pos])) pos++;
+        size_t slen = pos - start;
+        if (slen == 1 && raw[start] == '.') {
+            continue;
+        }
+        if (slen == 2 && raw[start] == '.' && raw[start + 1] == '.') {
+            if (nseg > 0 &&
+                !(seglens[nseg - 1] == 2 && segs[nseg - 1][0] == '.' &&
+                  segs[nseg - 1][1] == '.')) {
+                nseg--;
+                continue;
+            }
+            if (is_abs) {
+                continue;
+            }
+        }
+        segs[nseg] = raw + start;
+        seglens[nseg] = slen;
+        nseg++;
+    }
+
+#ifdef _WIN32
+    if (drive[0]) {
+        sstr_append_of(out, drive, 2);
+    }
+#endif
+    if (is_abs) {
+        sstr_append_of(out, "/", 1);
+    }
+    for (size_t k = 0; k < nseg; ++k) {
+        if (k > 0) sstr_append_of(out, "/", 1);
+        sstr_append_of(out, segs[k], seglens[k]);
+    }
+    if (sstr_length(out) == 0) {
+        sstr_append_of(out, ".", 1);
+    }
+    free(segs);
+    free(seglens);
+    return out;
+}
+
+static int is_absolute_path(const char* p) {
+    if (p == NULL || p[0] == '\0') return 0;
+    if (compat_is_path_sep(p[0])) return 1;
+#ifdef _WIN32
+    if (isalpha((unsigned char)p[0]) && p[1] == ':') return 1;
+#endif
+    return 0;
+}
+
+// '#include "filename"' or '#include <filename>'
 /**
  * @brief Parse include directive with proper error handling and resource management
  * @param parser Current parser state
@@ -545,7 +791,7 @@ static int parse_include_directive(struct struct_parser* parser, sstr_t content,
     if (parser == NULL || content == NULL || token == NULL) {
         return JSON_GEN_ERROR_INVALID_PARAM;
     }
-    
+
     // 'include'
     int tk = next_token(parser, content, token);
     if (tk != TOKEN_IDENTIFY || sstr_compare_c(token->txt, "include") != 0) {
@@ -556,44 +802,55 @@ static int parse_include_directive(struct struct_parser* parser, sstr_t content,
 
     // '"filename"', or '<filename>'
     tk = next_token(parser, content, token);
-    if (tk != TOKEN_STRING) {
+    if (tk != TOKEN_STRING && tk != TOKEN_ANGLE_STRING) {
         PERROR(parser, "expected string file name, found '%s'",
                token_type_str(token));
         return JSON_GEN_ERROR_PARSE;
     }
 
-    // filename is relative to current file.
-    // get the real path of the file.
     char* filename = sstr_cstr(token->txt);
-    if (filename == NULL) {
+    if (filename == NULL || filename[0] == '\0') {
         PERROR(parser, "invalid filename in include directive");
         return JSON_GEN_ERROR_INVALID_PARAM;
     }
-    
-    sstr_t file = sstr_new();
-    if (file == NULL) {
+
+    sstr_t raw_file = sstr_new();
+    if (raw_file == NULL) {
         PERROR(parser, "memory allocation failed for file path");
         return JSON_GEN_ERROR_MEMORY;
     }
-    
-    ptrdiff_t fname_len = (ptrdiff_t)strlen(parser->name);
-    while (fname_len >= 0 && !compat_is_path_sep(parser->name[fname_len])) {
-        fname_len--;
+
+    if (!is_absolute_path(filename) && parser->name != NULL) {
+        ptrdiff_t fname_len = (ptrdiff_t)strlen(parser->name) - 1;
+        while (fname_len >= 0 && !compat_is_path_sep(parser->name[fname_len])) {
+            fname_len--;
+        }
+        if (fname_len >= 0) {
+            sstr_append_of(raw_file, parser->name, (size_t)(fname_len + 1));
+        }
     }
-    if (fname_len >= 0) {  // Fixed: was '!0' which is always true
-        sstr_append_of(file, parser->name, (size_t)(fname_len + 1));  // include the '/'
-    }
-    sstr_append_cstr(file, filename);
-    
+    sstr_append_cstr(raw_file, filename);
+
     // Clean up token text
     if (token->txt) {
         sstr_free(token->txt);
         token->txt = NULL;
     }
 
-    // Check for circular includes
+    sstr_t file = normalize_path(sstr_cstr(raw_file));
+    sstr_free(raw_file);
+    if (file == NULL) {
+        PERROR(parser, "memory allocation failed for normalized file path");
+        return JSON_GEN_ERROR_MEMORY;
+    }
+
+    // Check for circular includes (compare normalized paths)
     for (struct include_node* node = parser->include_stack; node; node = node->parent) {
-        if (strcmp(node->path, sstr_cstr(file)) == 0) {
+        if (node->path == NULL) continue;
+        sstr_t norm_node = normalize_path(node->path);
+        int same = (norm_node != NULL && sstr_compare(norm_node, file) == 0);
+        sstr_free(norm_node);
+        if (same) {
             PERROR(parser, "circular include detected: \"%s\"", sstr_cstr(file));
             sstr_free(file);
             return JSON_GEN_ERROR_PARSE;
@@ -607,7 +864,7 @@ static int parse_include_directive(struct struct_parser* parser, sstr_t content,
         sstr_free(file);
         return JSON_GEN_ERROR_MEMORY;
     }
-    
+
     int r = read_file(sstr_cstr(file), sub_content);
     if (r != 0) {
         PERROR(parser, "include file \"%s\" not found", sstr_cstr(file));
@@ -616,31 +873,33 @@ static int parse_include_directive(struct struct_parser* parser, sstr_t content,
         return JSON_GEN_ERROR_FILE_IO;
     }
 
+    const char* owned_name = parser_intern_filename(parser, sstr_cstr(file));
+
     // then parse it.
     struct struct_parser sub_parser;
-    sub_parser.name = sstr_cstr(file);
+    sub_parser.name = (char*)owned_name;
     sub_parser.pos.col = 0;
     sub_parser.pos.line = 1;
     sub_parser.pos.offset = 0;
-    // put the structs into the upper parser->struct_map also.
     sub_parser.struct_map = parser->struct_map;
-    // then we step into the sub file.
     sub_parser.enum_map = parser->enum_map;
     sub_parser.oneof_map = parser->oneof_map;
-    // Track include stack for circular detection
+    sub_parser.owned_filenames = NULL;
+    sub_parser.owned_filenames_root =
+        parser->owned_filenames_root ? parser->owned_filenames_root
+                                     : &parser->owned_filenames;
     struct include_node this_node;
-    this_node.path = sstr_cstr(file);
+    this_node.path = owned_name;
     this_node.parent = parser->include_stack;
     sub_parser.include_stack = &this_node;
-    // sub-parser gets its own diag engine for correct filename/source
-    sub_parser.diag = diag_engine_new(sstr_cstr(file), sstr_cstr(sub_content),
+    sub_parser.diag = diag_engine_new(owned_name, sstr_cstr(sub_content),
                                       (long)sstr_length(sub_content));
     r = struct_parser_parse(&sub_parser, sub_content);
-    // print sub-parser diagnostics immediately (sub-file context)
     if (sub_parser.diag) {
         diag_print_all(sub_parser.diag, stderr);
         if (diag_has_errors(sub_parser.diag)) {
             r = JSON_GEN_ERROR_PARSE;
+            PERROR(parser, "errors in included file \"%s\"", owned_name);
         }
         diag_engine_free(sub_parser.diag);
         sub_parser.diag = NULL;
@@ -733,7 +992,9 @@ static int register_top_level_item(struct struct_parser* parser, sstr_t name,
     if (check_top_level_name_available(parser, name, kind) != 0) {
         return -1;
     }
-    hash_map_insert(map, sstr_dup(name), item);
+    if (hash_map_insert(map, sstr_dup(name), item) != HASH_MAP_OK) {
+        return -1;
+    }
     return 0;
 }
 
@@ -788,49 +1049,57 @@ static int parse_map_field(struct struct_parser* parser, sstr_t content,
                            struct struct_token* token, struct struct_field* field,
                            sstr_t type_name) {
     token->txt = NULL;
-    // next token should be TOKEN_STRING from <...> (tokenizer treats <> like quotes)
     next_token(parser, content, token);
-    if (token->type != TOKEN_STRING) {
+    if (token->type != TOKEN_ANGLE_STRING) {
         PERROR(parser, "expected '<key_type, value_type>' after 'map'");
         sstr_free(type_name);
         return -1;
     }
     // token->txt contains e.g. "sstr_t, int"
-    // find the comma separator
-    char* params = sstr_cstr(token->txt);
-    char* comma = strchr(params, ',');
+    char* raw_start = sstr_cstr(token->txt);
+    char* raw_end = raw_start + sstr_length(token->txt);
+    char* comma = strchr(raw_start, ',');
     if (comma == NULL) {
         PERROR(parser, "expected ',' in map type parameters");
         sstr_free(type_name);
         return -1;
     }
     // extract and trim key type
-    while (*params == ' ') params++;
+    char* key_start = raw_start;
+    while (key_start < comma && isspace((unsigned char)*key_start)) key_start++;
     char* key_end = comma;
-    while (key_end > params && *(key_end - 1) == ' ') key_end--;
+    while (key_end > key_start && isspace((unsigned char)*(key_end - 1))) key_end--;
     // extract and trim value type
     char* val_start = comma + 1;
-    while (*val_start == ' ') val_start++;
-    char* val_end = params + sstr_length(token->txt);
-    while (val_end > val_start && *(val_end - 1) == ' ') val_end--;
+    while (val_start < raw_end && isspace((unsigned char)*val_start)) val_start++;
+    char* val_end = raw_end;
+    while (val_end > val_start && isspace((unsigned char)*(val_end - 1))) val_end--;
 
     // validate key type is sstr_t
-    int key_len = (int)(key_end - params);
-    if (key_len != 6 || strncmp(params, "sstr_t", 6) != 0) {
+    size_t key_len = (size_t)(key_end - key_start);
+    if (key_len != 6 || strncmp(key_start, "sstr_t", 6) != 0) {
         PERROR(parser, "map key type must be 'sstr_t', got '%.*s'",
-               key_len, params);
+               (int)key_len, key_start);
         sstr_free(type_name);
         return -1;
     }
 
-    // determine value type
-    int val_len = (int)(val_end - val_start);
+    size_t val_len = (size_t)(val_end - val_start);
+    if (val_len == 0) {
+        PERROR(parser, "expected value type in map<sstr_t, V>");
+        sstr_free(type_name);
+        return -1;
+    }
+
+    // determine value type (forward-referenced enums/oneofs are resolved in validate)
     sstr_t val_type_name = sstr_of(val_start, val_len);
     int map_val_type = lookup_primitive_type(val_type_name);
     if (map_val_type < 0) {
-        void* enum_val = NULL;
-        if (hash_map_find(parser->enum_map, val_type_name, &enum_val) == HASH_MAP_OK) {
+        void* existing = NULL;
+        if (hash_map_find(parser->enum_map, val_type_name, &existing) == HASH_MAP_OK) {
             map_val_type = FIELD_TYPE_ENUM;
+        } else if (hash_map_find(parser->oneof_map, val_type_name, &existing) == HASH_MAP_OK) {
+            map_val_type = FIELD_TYPE_ONEOF;
         } else {
             map_val_type = FIELD_TYPE_STRUCT;
         }
@@ -844,7 +1113,6 @@ static int parse_map_field(struct struct_parser* parser, sstr_t content,
     } else {
         field->map_value_type_name = val_type_name;
     }
-    // type_name for map fields: "map" (used for identification)
     field->type_name = type_name;
     sstr_free(token->txt);
     token->txt = NULL;
@@ -868,35 +1136,55 @@ static int struct_parse_field(struct struct_parser* parser, sstr_t content,
         return 0;
     }
 
-    // parse @json "alias" and @deprecated annotations (order-independent)
-    while (tk == TOKEN_AT) {
-        tk = next_token(parser, content, token);
-        if (tk != TOKEN_IDENTIFY) {
-            PERROR(parser, "expected annotation name after '@', found '%s'",
-                   token_type_str(token));
-            return -1;
-        }
-        if (sstr_compare_c(token->txt, "json") == 0) {
-            sstr_free(token->txt);
-            token->txt = NULL;
+    // parse @json "alias", @deprecated, optional, and nullable in any order
+    for (;;) {
+        if (tk == TOKEN_AT) {
             tk = next_token(parser, content, token);
-            if (tk != TOKEN_STRING) {
-                PERROR(parser, "expected string after '@json', found '%s'",
+            if (tk != TOKEN_IDENTIFY) {
+                PERROR(parser, "expected annotation name after '@', found '%s'",
                        token_type_str(token));
                 return -1;
             }
-            field->json_name = token->txt;
-            token->txt = NULL;
-        } else if (sstr_compare_c(token->txt, "deprecated") == 0) {
-            field->is_deprecated = 1;
+            if (sstr_compare_c(token->txt, "json") == 0) {
+                sstr_free(token->txt);
+                token->txt = NULL;
+                tk = next_token(parser, content, token);
+                if (tk != TOKEN_STRING) {
+                    PERROR(parser, "expected string after '@json', found '%s'",
+                           token_type_str(token));
+                    return -1;
+                }
+                if (field->json_name != NULL) {
+                    sstr_free(field->json_name);
+                }
+                field->json_name = token->txt;
+                token->txt = NULL;
+            } else if (sstr_compare_c(token->txt, "deprecated") == 0) {
+                field->is_deprecated = 1;
+                sstr_free(token->txt);
+                token->txt = NULL;
+            } else {
+                PERROR(parser, "unknown annotation '@%s'",
+                       sstr_cstr(token->txt));
+                return -1;
+            }
+            tk = next_token(parser, content, token);
+            continue;
+        }
+        if (tk == TOKEN_IDENTIFY && token->txt != NULL &&
+            (sstr_compare_c(token->txt, "optional") == 0 ||
+             sstr_compare_c(token->txt, "nullable") == 0)) {
+            if (sstr_compare_c(token->txt, "optional") == 0) {
+                field->is_optional = 1;
+            } else {
+                field->is_nullable = 1;
+            }
             sstr_free(token->txt);
             token->txt = NULL;
-        } else {
-            PERROR(parser, "unknown annotation '@%s'",
-                   sstr_cstr(token->txt));
-            return -1;
+            tk = next_token(parser, content, token);
+            continue;
         }
-        tk = next_token(parser, content, token);
+        break;
     }
 
     // field type
@@ -909,24 +1197,6 @@ static int struct_parse_field(struct struct_parser* parser, sstr_t content,
     if (sstr_length(token->txt) == 0) {
         PERROR(parser, "expected type name, found empty string");
         return -1;
-    }
-
-    // parse optional/nullable modifiers before type name
-    while (sstr_compare_c(token->txt, "optional") == 0 ||
-           sstr_compare_c(token->txt, "nullable") == 0) {
-        if (sstr_compare_c(token->txt, "optional") == 0) {
-            field->is_optional = 1;
-        } else {
-            field->is_nullable = 1;
-        }
-        sstr_free(token->txt);
-        token->txt = NULL;
-        tk = next_token(parser, content, token);
-        if (tk != TOKEN_IDENTIFY) {
-            PERROR(parser, "expected type name after modifier, found '%s'",
-                   token_type_str(token));
-            return -1;
-        }
     }
 
     type_name = token->txt;
@@ -953,7 +1223,7 @@ static int struct_parse_field(struct struct_parser* parser, sstr_t content,
         goto parse_field_name;
     }
 
-    // get type id of typename.
+    // get type id of typename (forward-referenced enums/oneofs resolved in validate)
     type_id = lookup_primitive_type(type_name);
     if (type_id < 0) {
         void* enum_val = NULL;
@@ -992,10 +1262,17 @@ parse_field_name:
         field->is_array = 1;
         tk = next_token(parser, content, token);
         if (token->type == TOKEN_INTEGER) {
-            // fixed-size array: parse the size
-            long sz = strtol(sstr_cstr(token->txt), NULL, 10);
-            if (sz <= 0) {
-                PERROR(parser, "array size must be a positive integer");
+            // fixed-size array: parse the size safely
+            errno = 0;
+            char* endp = NULL;
+            long sz = strtol(sstr_cstr(token->txt), &endp, 0);
+            if (errno == ERANGE || sz <= 0 || sz > INT_MAX ||
+                (endp && *endp != '\0')) {
+                PERROR(parser, "array size must be a positive integer within int range");
+                return -1;
+            }
+            if (field->type == FIELD_TYPE_MAP) {
+                PERROR(parser, "fixed-size arrays of maps are not supported; use dynamic array '[]'");
                 return -1;
             }
             field->array_size = (int)sz;
@@ -1019,8 +1296,8 @@ parse_field_name:
             PERROR(parser, "default values are not supported for map fields");
             return -1;
         }
-        if (field->type == FIELD_TYPE_STRUCT) {
-            PERROR(parser, "default values are not supported for struct fields");
+        if (field->type == FIELD_TYPE_ONEOF) {
+            PERROR(parser, "default values are not supported for oneof fields");
             return -1;
         }
         tk = next_token(parser, content, token);
@@ -1030,7 +1307,16 @@ parse_field_name:
                    token_type_str(token));
             return -1;
         }
+        /* Reject struct defaults now if already known to be a struct (not forward enum/oneof) */
+        if (field->type == FIELD_TYPE_STRUCT) {
+            void* found_struct = NULL;
+            if (hash_map_find(parser->struct_map, field->type_name, &found_struct) == HASH_MAP_OK) {
+                PERROR(parser, "default values are not supported for struct fields");
+                return -1;
+            }
+        }
         field->default_value = token->txt;
+        field->default_token_type = tk;
         token->txt = NULL;
         field->has_default = 1;
         tk = next_token(parser, content, token);
@@ -1143,6 +1429,8 @@ static int parse_enum_body(struct struct_parser* parser, sstr_t content,
         token->txt = NULL;
         ev->index = ec->count;
         ev->is_deprecated = value_deprecated;
+        ev->line = parser->pos.line;
+        ev->col = parser->pos.col;
         ev->next = ec->values;
         ec->values = ev;
         ec->count++;
@@ -1243,15 +1531,17 @@ static int parse_oneof_body(struct struct_parser* parser, sstr_t content,
             return -1;
         }
 
-        // @tag "field_name" or @deprecated annotation
+        // @tag "field_name" or @deprecated annotation (repeatable)
         int variant_deprecated = 0;
-        if (tk == TOKEN_AT) {
+        int saw_tag = 0;
+        while (tk == TOKEN_AT) {
             tk = next_token(parser, content, token);
             if (tk != TOKEN_IDENTIFY) {
                 PERROR(parser, "expected annotation name after '@' in oneof, found '%s'",
                        token_type_str(token));
                 had_error = 1;
-                continue;
+                saw_tag = 1;
+                break;
             }
             if (sstr_compare_c(token->txt, "tag") == 0) {
                 sstr_free(token->txt);
@@ -1261,12 +1551,20 @@ static int parse_oneof_body(struct struct_parser* parser, sstr_t content,
                     PERROR(parser, "expected string after '@tag' in oneof, found '%s'",
                            token_type_str(token));
                     had_error = 1;
-                    continue;
+                    saw_tag = 1;
+                    break;
+                }
+                if (sstr_length(token->txt) == 0) {
+                    PERROR(parser, "@tag field name cannot be empty");
+                    had_error = 1;
+                    saw_tag = 1;
+                    break;
                 }
                 sstr_free(oc->tag_field);
                 oc->tag_field = token->txt;
                 token->txt = NULL;
-                continue;
+                saw_tag = 1;
+                break;
             } else if (sstr_compare_c(token->txt, "deprecated") == 0) {
                 variant_deprecated = 1;
                 sstr_free(token->txt);
@@ -1276,8 +1574,12 @@ static int parse_oneof_body(struct struct_parser* parser, sstr_t content,
                 PERROR(parser, "unknown annotation '@%s' in oneof",
                        sstr_cstr(token->txt));
                 had_error = 1;
-                continue;
+                saw_tag = 1;
+                break;
             }
+        }
+        if (saw_tag) {
+            continue;
         }
 
         // expect: StructType variant_name ';'
@@ -1311,6 +1613,8 @@ static int parse_oneof_body(struct struct_parser* parser, sstr_t content,
             continue;
         }
         sstr_t variant_name = token->txt;
+        int variant_line = parser->pos.line;
+        int variant_col = parser->pos.col;
         token->txt = NULL;
 
         tk = next_token(parser, content, token);
@@ -1341,6 +1645,8 @@ static int parse_oneof_body(struct struct_parser* parser, sstr_t content,
         v->struct_type_name = struct_type;
         v->index = oc->count;
         v->is_deprecated = variant_deprecated;
+        v->line = variant_line;
+        v->col = variant_col;
         v->next = oc->variants;
         oc->variants = v;
         oc->count++;
@@ -1383,10 +1689,6 @@ static int parse_struct_body(struct struct_parser* parser, sstr_t content,
                              struct struct_container* sct) {
     // 'name'
     int tk = next_token(parser, content, token);
-    if (tk == TOKEN_EOF) {
-        return 0;
-    }
-
     if (tk != TOKEN_IDENTIFY) {
         PERROR(parser, "expected struct name, found '%s'",
                token_type_str(token));
@@ -1412,6 +1714,9 @@ static int parse_struct_body(struct struct_parser* parser, sstr_t content,
            token->type != TOKEN_ERROR) {
         // field
         struct struct_field* field = struct_field_new(NULL, 0, NULL);
+        if (field == NULL) {
+            return JSON_GEN_ERROR_MEMORY;
+        }
         int r = struct_parse_field(parser, content, token, field);
         if (r != 0) {
             struct_field_free(field);
@@ -1544,9 +1849,10 @@ int struct_parser_parse(struct struct_parser* parser, sstr_t content) {
 /* ---- C11 keyword list for identifier validation ---- */
 static const char* c_keywords[] = {
     "auto", "break", "case", "char", "const", "continue", "default", "do",
-    "else", "extern", "for", "goto", "if", "inline", "register", "restrict",
-    "return", "short", "signed", "sizeof", "static", "switch", "typedef",
-    "union", "unsigned", "void", "volatile", "while",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if",
+    "inline", "int", "long", "register", "restrict", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while",
     "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic",
     "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
     NULL
@@ -1559,7 +1865,7 @@ static int is_c_keyword(const char* name) {
     return 0;
 }
 
-/* ---- Validation callbacks for hash_map_for_each ---- */
+/* ---- Two-pass type resolution & Validation callbacks ---- */
 
 struct validate_ctx {
     struct diag_engine* diag;
@@ -1568,19 +1874,139 @@ struct validate_ctx {
     struct hash_map* oneof_map;
 };
 
+/* Pass 1: resolve forward references to enums and oneofs in struct/map fields */
+static void resolve_struct_field_types(void* key, void* value, void* ptr) {
+    (void)key;
+    struct struct_container* sct = (struct struct_container*)value;
+    struct validate_ctx* ctx = (struct validate_ctx*)ptr;
+    for (struct struct_field* f = sct->fields; f; f = f->next) {
+        void* found = NULL;
+        if (f->type == FIELD_TYPE_STRUCT) {
+            if (hash_map_find(ctx->enum_map, f->type_name, &found) == HASH_MAP_OK) {
+                f->type = FIELD_TYPE_ENUM;
+            } else if (hash_map_find(ctx->oneof_map, f->type_name, &found) == HASH_MAP_OK) {
+                f->type = FIELD_TYPE_ONEOF;
+            }
+        } else if (f->type == FIELD_TYPE_MAP &&
+                   f->map_value_type == FIELD_TYPE_STRUCT) {
+            if (hash_map_find(ctx->enum_map, f->map_value_type_name, &found) == HASH_MAP_OK) {
+                f->map_value_type = FIELD_TYPE_ENUM;
+            } else if (hash_map_find(ctx->oneof_map, f->map_value_type_name, &found) == HASH_MAP_OK) {
+                f->map_value_type = FIELD_TYPE_ONEOF;
+            }
+        }
+    }
+}
+
+static void validate_field_default(struct struct_field* f, const char* sname,
+                                   struct validate_ctx* ctx) {
+    if (!f->has_default || f->default_value == NULL) return;
+    const char* dv = sstr_cstr(f->default_value);
+    int dtk = f->default_token_type;
+
+    if (f->type == FIELD_TYPE_STRUCT) {
+        diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                  "default values are not supported for struct field '%s' in struct '%s'",
+                  sstr_cstr(f->name), sname);
+        return;
+    }
+    if (f->type == FIELD_TYPE_ONEOF) {
+        diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                  "default values are not supported for oneof field '%s' in struct '%s'",
+                  sstr_cstr(f->name), sname);
+        return;
+    }
+    if (f->type == FIELD_TYPE_ENUM) {
+        if (dtk != TOKEN_IDENTIFY) {
+            diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                      "default value for enum field '%s' in struct '%s' must be an enum constant identifier",
+                      sstr_cstr(f->name), sname);
+            return;
+        }
+        void* found = NULL;
+        if (hash_map_find(ctx->enum_map, f->type_name, &found) == HASH_MAP_OK) {
+            struct enum_container* ec = (struct enum_container*)found;
+            int valid = 0;
+            for (struct enum_value* v = ec->values; v; v = v->next) {
+                if (sstr_compare(f->default_value, v->name) == 0) {
+                    valid = 1;
+                    break;
+                }
+            }
+            if (!valid) {
+                diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                          "default value '%s' is not a valid constant of enum '%s'",
+                          dv, sstr_cstr(f->type_name));
+            }
+        }
+        return;
+    }
+    if (f->type == FIELD_TYPE_SSTR) {
+        if (dtk != TOKEN_STRING) {
+            diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                      "default value for string field '%s' in struct '%s' must be a string literal",
+                      sstr_cstr(f->name), sname);
+        }
+        return;
+    }
+    if (f->type == FIELD_TYPE_BOOL) {
+        if (!(dtk == TOKEN_IDENTIFY &&
+              (strcmp(dv, "true") == 0 || strcmp(dv, "false") == 0)) &&
+            !(dtk == TOKEN_INTEGER &&
+              (strcmp(dv, "0") == 0 || strcmp(dv, "1") == 0))) {
+            diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                      "default value '%s' for bool field '%s' in struct '%s' must be 'true' or 'false'",
+                      dv, sstr_cstr(f->name), sname);
+        }
+        return;
+    }
+    if (f->type == FIELD_TYPE_FLOAT || f->type == FIELD_TYPE_DOUBLE) {
+        if (dtk != TOKEN_INTEGER && dtk != TOKEN_FLOAT) {
+            diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                      "default value '%s' for floating-point field '%s' in struct '%s' must be a number",
+                      dv, sstr_cstr(f->name), sname);
+        }
+        return;
+    }
+    /* Signed / unsigned integer types */
+    if (dtk != TOKEN_INTEGER) {
+        diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                  "default value '%s' for integer field '%s' in struct '%s' must be an integer",
+                  dv, sstr_cstr(f->name), sname);
+        return;
+    }
+    if (f->type == FIELD_TYPE_UINT8 || f->type == FIELD_TYPE_UINT16 ||
+        f->type == FIELD_TYPE_UINT32 || f->type == FIELD_TYPE_UINT64) {
+        if (dv[0] == '-') {
+            diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                      "negative default value '%s' is not valid for unsigned field '%s' in struct '%s'",
+                      dv, sstr_cstr(f->name), sname);
+        }
+    }
+}
+
 static void validate_struct_fields(void* key, void* value, void* ptr) {
     (void)key;
     struct struct_container* sct = (struct struct_container*)value;
     struct validate_ctx* ctx = (struct validate_ctx*)ptr;
     const char* sname = sstr_cstr(sct->name);
 
-    /* Check for duplicate field names (O(n^2) — fine for typical structs) */
+    /* Check for duplicate field names and duplicate effective JSON keys */
     for (struct struct_field* f = sct->fields; f; f = f->next) {
+        sstr_t fk = f->json_name ? f->json_name : f->name;
         for (struct struct_field* g = f->next; g; g = g->next) {
             if (sstr_compare(f->name, g->name) == 0) {
                 diag_emit(ctx->diag, DIAG_ERROR, g->line, g->col,
                           "duplicate field name '%s' in struct '%s'",
                           sstr_cstr(f->name), sname);
+            } else {
+                sstr_t gk = g->json_name ? g->json_name : g->name;
+                if (fk && gk && sstr_compare(fk, gk) == 0) {
+                    diag_emit(ctx->diag, DIAG_ERROR, g->line, g->col,
+                              "duplicate JSON key '%s' in struct '%s' (fields '%s' and '%s')",
+                              sstr_cstr(gk), sname,
+                              sstr_cstr(f->name), sstr_cstr(g->name));
+                }
             }
         }
     }
@@ -1611,6 +2037,14 @@ static void validate_struct_fields(void* key, void* value, void* ptr) {
                           sstr_cstr(f->map_value_type_name), sname, sstr_cstr(f->name));
             }
         }
+        if (f->type == FIELD_TYPE_MAP && f->map_value_type == FIELD_TYPE_ONEOF) {
+            void* found = NULL;
+            if (hash_map_find(ctx->oneof_map, f->map_value_type_name, &found) != HASH_MAP_OK) {
+                diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
+                          "use of undefined oneof type '%s' in struct '%s' field '%s'",
+                          sstr_cstr(f->map_value_type_name), sname, sstr_cstr(f->name));
+            }
+        }
     }
 
     /* Check for C keyword usage in field names */
@@ -1622,26 +2056,9 @@ static void validate_struct_fields(void* key, void* value, void* ptr) {
         }
     }
 
-    /* Check enum default values are valid enum constants */
+    /* Validate default values */
     for (struct struct_field* f = sct->fields; f; f = f->next) {
-        if (f->has_default && f->type == FIELD_TYPE_ENUM) {
-            void* found = NULL;
-            if (hash_map_find(ctx->enum_map, f->type_name, &found) == HASH_MAP_OK) {
-                struct enum_container* ec = (struct enum_container*)found;
-                int valid = 0;
-                for (struct enum_value* v = ec->values; v; v = v->next) {
-                    if (sstr_compare(f->default_value, v->name) == 0) {
-                        valid = 1;
-                        break;
-                    }
-                }
-                if (!valid) {
-                    diag_emit(ctx->diag, DIAG_ERROR, f->line, f->col,
-                              "default value '%s' is not a valid constant of enum '%s'",
-                              sstr_cstr(f->default_value), sstr_cstr(f->type_name));
-                }
-            }
-        }
+        validate_field_default(f, sname, ctx);
     }
 
     /* Check struct name against C keywords */
@@ -1661,7 +2078,9 @@ static void validate_enum_values(void* key, void* value, void* ptr) {
     for (struct enum_value* v = ec->values; v; v = v->next) {
         for (struct enum_value* w = v->next; w; w = w->next) {
             if (sstr_compare(v->name, w->name) == 0) {
-                diag_emit(ctx->diag, DIAG_ERROR, 0, 0,
+                diag_emit(ctx->diag, DIAG_ERROR,
+                          w->line ? w->line : ec->name_line,
+                          w->col ? w->col : ec->name_col,
                           "duplicate enum value '%s' in enum '%s'",
                           sstr_cstr(v->name), ename);
             }
@@ -1685,9 +2104,18 @@ static void validate_oneof_variants(void* key, void* value, void* ptr) {
     for (struct oneof_variant* v = oc->variants; v; v = v->next) {
         void* found = NULL;
         if (hash_map_find(ctx->struct_map, v->struct_type_name, &found) != HASH_MAP_OK) {
-            diag_emit(ctx->diag, DIAG_ERROR, oc->name_line, oc->name_col,
+            diag_emit(ctx->diag, DIAG_ERROR,
+                      v->line ? v->line : oc->name_line,
+                      v->col ? v->col : oc->name_col,
                       "variant '%s' references undefined struct '%s' in oneof '%s'",
                       sstr_cstr(v->name), sstr_cstr(v->struct_type_name), oname);
+        }
+        if (v->name && is_c_keyword(sstr_cstr(v->name))) {
+            diag_emit(ctx->diag, DIAG_WARNING,
+                      v->line ? v->line : oc->name_line,
+                      v->col ? v->col : oc->name_col,
+                      "variant name '%s' in oneof '%s' is a C keyword",
+                      sstr_cstr(v->name), oname);
         }
     }
 
@@ -1695,7 +2123,9 @@ static void validate_oneof_variants(void* key, void* value, void* ptr) {
     for (struct oneof_variant* v = oc->variants; v; v = v->next) {
         for (struct oneof_variant* w = v->next; w; w = w->next) {
             if (sstr_compare(v->name, w->name) == 0) {
-                diag_emit(ctx->diag, DIAG_ERROR, oc->name_line, oc->name_col,
+                diag_emit(ctx->diag, DIAG_ERROR,
+                          w->line ? w->line : oc->name_line,
+                          w->col ? w->col : oc->name_col,
                           "duplicate variant name '%s' in oneof '%s'",
                           sstr_cstr(v->name), oname);
             }
@@ -1709,32 +2139,146 @@ static void validate_oneof_variants(void* key, void* value, void* ptr) {
     }
 }
 
+/* DFS cycle detection for by-value struct/oneof embedding cycles */
+struct cycle_ctx {
+    struct validate_ctx* vctx;
+    struct hash_map* state_map; /* name -> (void*)1 visiting, (void*)2 done */
+};
+
+static void dummy_free(void* p) { (void)p; }
+
+static int check_struct_cycle(struct struct_container* sct,
+                              struct cycle_ctx* cctx);
+
+static int check_oneof_cycle(struct oneof_container* oc,
+                             struct cycle_ctx* cctx) {
+    for (struct oneof_variant* v = oc->variants; v; v = v->next) {
+        void* found = NULL;
+        if (hash_map_find(cctx->vctx->struct_map, v->struct_type_name,
+                          &found) == HASH_MAP_OK) {
+            if (check_struct_cycle((struct struct_container*)found, cctx)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int check_struct_cycle(struct struct_container* sct,
+                              struct cycle_ctx* cctx) {
+    if (sct == NULL) return 0;
+    void* st = NULL;
+    if (hash_map_find(cctx->state_map, sct->name, &st) == HASH_MAP_OK) {
+        if (st == (void*)1) {
+            return 1; /* cycle detected */
+        }
+        return 0; /* already verified acyclic */
+    }
+    hash_map_insert(cctx->state_map, sct->name, (void*)1);
+
+    for (struct struct_field* f = sct->fields; f; f = f->next) {
+        /* Dynamic arrays and maps hold pointers, so they break by-value cycles */
+        if (f->is_array && f->array_size == 0) continue;
+        if (f->type == FIELD_TYPE_MAP) continue;
+
+        if (f->type == FIELD_TYPE_STRUCT) {
+            void* found = NULL;
+            if (hash_map_find(cctx->vctx->struct_map, f->type_name, &found) ==
+                HASH_MAP_OK) {
+                if (check_struct_cycle((struct struct_container*)found, cctx)) {
+                    diag_emit(cctx->vctx->diag, DIAG_ERROR, f->line, f->col,
+                              "recursive by-value cycle involving struct '%s' field '%s' of type '%s' "
+                              "(use dynamic array '[]' to break recursion)",
+                              sstr_cstr(sct->name), sstr_cstr(f->name),
+                              sstr_cstr(f->type_name));
+                    hash_map_delete(cctx->state_map, sct->name);
+                    hash_map_insert(cctx->state_map, sct->name, (void*)2);
+                    return 0; /* already reported */
+                }
+            }
+        } else if (f->type == FIELD_TYPE_ONEOF) {
+            void* found = NULL;
+            if (hash_map_find(cctx->vctx->oneof_map, f->type_name, &found) ==
+                HASH_MAP_OK) {
+                if (check_oneof_cycle((struct oneof_container*)found, cctx)) {
+                    diag_emit(cctx->vctx->diag, DIAG_ERROR, f->line, f->col,
+                              "recursive by-value cycle involving struct '%s' field '%s' of oneof type '%s'",
+                              sstr_cstr(sct->name), sstr_cstr(f->name),
+                              sstr_cstr(f->type_name));
+                    hash_map_delete(cctx->state_map, sct->name);
+                    hash_map_insert(cctx->state_map, sct->name, (void*)2);
+                    return 0;
+                }
+            }
+        }
+    }
+
+    hash_map_delete(cctx->state_map, sct->name);
+    hash_map_insert(cctx->state_map, sct->name, (void*)2);
+    return 0;
+}
+
+static void check_cycle_cb(void* key, void* value, void* ptr) {
+    (void)key;
+    check_struct_cycle((struct struct_container*)value, (struct cycle_ctx*)ptr);
+}
+
 int struct_parser_validate_to(struct struct_parser* parser, FILE *out) {
     if (parser == NULL) return 0;
 
-    struct diag_engine* diag = diag_engine_new("<schema>", NULL, 0);
-    if (diag == NULL) {
-        fprintf(stderr, "fatal: failed to allocate validation diagnostic engine\n");
-        return -1;
+    if (parser->diag == NULL) {
+        parser->diag = diag_engine_new(
+            parser->name ? parser->name : "<schema>", NULL, 0);
+        if (parser->diag == NULL) {
+            fprintf(stderr, "fatal: failed to allocate validation diagnostic engine\n");
+            return -1;
+        }
     }
 
+    int prev_count = parser->diag->count;
+    int prev_errors = parser->diag->error_count;
+
     struct validate_ctx ctx;
-    ctx.diag = diag;
+    ctx.diag = parser->diag;
     ctx.struct_map = parser->struct_map;
     ctx.enum_map = parser->enum_map;
     ctx.oneof_map = parser->oneof_map;
 
+    /* Pass 1: resolve forward references to enums and oneofs */
+    hash_map_for_each(parser->struct_map, resolve_struct_field_types, &ctx);
+
+    /* Pass 2: validate structs, enums, oneofs, and by-value cycles */
     hash_map_for_each(parser->struct_map, validate_struct_fields, &ctx);
     hash_map_for_each(parser->enum_map, validate_enum_values, &ctx);
     hash_map_for_each(parser->oneof_map, validate_oneof_variants, &ctx);
 
-    int has_errors = diag_has_errors(diag);
-    if (diag->count > 0 && out != NULL) {
-        diag_print_all(diag, out);
+    struct hash_map* state_map =
+        hash_map_new(64, sstr_key_hash, sstr_key_cmp, dummy_free, dummy_free);
+    if (state_map != NULL) {
+        struct cycle_ctx cctx;
+        cctx.vctx = &ctx;
+        cctx.state_map = state_map;
+        hash_map_for_each(parser->struct_map, check_cycle_cb, &cctx);
+        hash_map_free(state_map);
     }
-    diag_engine_free(diag);
 
-    return has_errors ? -1 : 0;
+    int new_errors = parser->diag->error_count - prev_errors;
+    if (parser->diag->count > prev_count && out != NULL) {
+        /* Print only diagnostics added during validation */
+        struct diag_engine view = *parser->diag;
+        view.entries = parser->diag->entries + prev_count;
+        view.count = parser->diag->count - prev_count;
+        view.error_count = new_errors;
+        view.warning_count = 0;
+        for (int i = 0; i < view.count; i++) {
+            if (view.entries[i].severity == DIAG_WARNING) {
+                view.warning_count++;
+            }
+        }
+        diag_print_all(&view, out);
+    }
+
+    return new_errors > 0 ? -1 : 0;
 }
 
 int struct_parser_validate(struct struct_parser* parser) {
