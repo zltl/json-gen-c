@@ -2,7 +2,7 @@
  * @file gencode_go.c
  * @brief Generate a Go source file (.go) with native encoding/json-compatible
  * structs and type-safe enums from the parsed schema. The output is a single
- * self-contained Go file using only the standard library.
+ * self-contained Go file using only the standard library (Go 1.18+).
  */
 
 #include "gencode/gencode.h"
@@ -15,7 +15,7 @@
 #include <string.h>
 
 /* ========================================================================= */
-/* Type mapping                                                              */
+/* Type mapping & escaping                                                   */
 /* ========================================================================= */
 
 static const char* go_type_for(int field_type) {
@@ -38,26 +38,91 @@ static const char* go_type_for(int field_type) {
     }
 }
 
+/* Append content escaped for a Go double-quoted string literal (no quotes). */
+static void go_append_escaped_str(sstr_t out, sstr_t s) {
+    if (!s) return;
+    const unsigned char* p = (const unsigned char*)sstr_cstr(s);
+    size_t len = sstr_length(s);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = p[i];
+        switch (c) {
+            case '\"': sstr_append_cstr(out, "\\\""); break;
+            case '\\': sstr_append_cstr(out, "\\\\"); break;
+            case '\n': sstr_append_cstr(out, "\\n"); break;
+            case '\r': sstr_append_cstr(out, "\\r"); break;
+            case '\t': sstr_append_cstr(out, "\\t"); break;
+            default:
+                if (c < 0x20 || c == 0x7f) {
+                    char buf[8];
+                    snprintf(buf, sizeof(buf), "\\x%02x", (unsigned int)c);
+                    sstr_append_cstr(out, buf);
+                } else {
+                    sstr_append_of(out, (const char*)&c, 1);
+                }
+                break;
+        }
+    }
+}
+
+/* Emit a Go struct tag `json:"<key>[,omitempty]"`, using a double-quoted
+ * string literal fallback if key contains a backtick or control char. */
+static void go_append_json_tag(sstr_t out, sstr_t key, int omitempty) {
+    int needs_quoted = 0;
+    const unsigned char* p = (const unsigned char*)sstr_cstr(key);
+    size_t len = sstr_length(key);
+    for (size_t i = 0; i < len; ++i) {
+        if (p[i] == '`' || p[i] == '\n' || p[i] == '\r' || p[i] < 0x20) {
+            needs_quoted = 1;
+            break;
+        }
+    }
+    if (!needs_quoted) {
+        sstr_append_cstr(out, "`json:\"");
+        go_append_escaped_str(out, key);
+        if (omitempty) sstr_append_cstr(out, ",omitempty");
+        sstr_append_cstr(out, "\"`");
+    } else {
+        /* Build inner tag string: json:"<escaped>[,omitempty]" then Go-escape it */
+        sstr_t inner = sstr_new();
+        sstr_append_cstr(inner, "json:\"");
+        go_append_escaped_str(inner, key);
+        if (omitempty) sstr_append_cstr(inner, ",omitempty");
+        sstr_append_cstr(inner, "\"");
+        sstr_append_of(out, "\"", 1);
+        go_append_escaped_str(out, inner);
+        sstr_append_of(out, "\"", 1);
+        sstr_free(inner);
+    }
+}
+
 /* ========================================================================= */
 /* Name helpers                                                              */
 /* ========================================================================= */
 
-/** Convert first character to uppercase (Go exported name). */
+/** Convert identifier to an exported Go identifier (starts with A-Z). */
 static sstr_t go_exported_name(const char* name) {
     sstr_t out = sstr_new();
-    if (name[0]) {
-        char upper = (char)toupper(name[0]);
+    if (!name || !name[0]) {
+        sstr_append_cstr(out, "X");
+        return out;
+    }
+    unsigned char c0 = (unsigned char)name[0];
+    if (isalpha(c0)) {
+        char upper = (char)toupper(c0);
         sstr_append_of(out, &upper, 1);
         sstr_append_cstr(out, name + 1);
+    } else {
+        /* Leading '_' or non-alpha: prefix with 'X' so it is exported */
+        sstr_append_of(out, "X", 1);
+        sstr_append_cstr(out, name);
     }
     return out;
 }
 
-/** Get the JSON key name for a field (alias or field name). */
-static const char* json_key(struct struct_field* f) {
+static sstr_t json_key_sstr(struct struct_field* f) {
     if (f->json_name && sstr_length(f->json_name) > 0)
-        return sstr_cstr(f->json_name);
-    return sstr_cstr(f->name);
+        return f->json_name;
+    return f->name;
 }
 
 /** Build the full Go type string for a field (without pointer wrapping). */
@@ -70,25 +135,25 @@ static sstr_t go_field_type(struct struct_field* f) {
         if (val_ty) {
             sstr_append_cstr(ty, val_ty);
         } else {
-            sstr_append_cstr(ty, sstr_cstr(f->map_value_type_name));
+            sstr_t exp = go_exported_name(sstr_cstr(f->map_value_type_name));
+            sstr_append(ty, exp);
+            sstr_free(exp);
         }
     } else {
         const char* simple = go_type_for(f->type);
         if (simple) {
             sstr_append_cstr(ty, simple);
         } else {
-            /* enum, struct, or oneof — use type name directly */
-            sstr_append_cstr(ty, sstr_cstr(f->type_name));
+            sstr_t exp = go_exported_name(sstr_cstr(f->type_name));
+            sstr_append(ty, exp);
+            sstr_free(exp);
         }
     }
 
-    /* Wrap in array/slice if needed */
     if (f->is_array) {
         sstr_t wrapped = sstr_new();
         if (f->array_size > 0) {
-            char buf[32];
-            snprintf(buf, sizeof(buf), "[%d]", f->array_size);
-            sstr_append_cstr(wrapped, buf);
+            sstr_printf_append(wrapped, "[%d]", f->array_size);
         } else {
             sstr_append_cstr(wrapped, "[]");
         }
@@ -101,42 +166,87 @@ static sstr_t go_field_type(struct struct_field* f) {
 }
 
 /* ========================================================================= */
-/* Emit enums                                                                */
+/* Context & feature scan                                                    */
 /* ========================================================================= */
 
 struct go_emit_ctx {
     sstr_t output;
+    struct hash_map* struct_map;
     struct hash_map* enum_map;
     struct hash_map* oneof_map;
     struct hash_map* dep_map;
 };
 
+static int struct_has_defaults_recursive(struct struct_container* sc,
+                                         struct hash_map* struct_map,
+                                         int depth) {
+    if (!sc || depth > 64) return 0;
+    struct struct_field* f = sc->fields;
+    while (f) {
+        if (f->has_default) return 1;
+        if (f->type == FIELD_TYPE_STRUCT && !f->is_array &&
+            !f->is_optional && !f->is_nullable && struct_map) {
+            void* v = NULL;
+            if (hash_map_find(struct_map, f->type_name, &v) == HASH_MAP_OK) {
+                if (struct_has_defaults_recursive((struct struct_container*)v,
+                                                  struct_map, depth + 1)) {
+                    return 1;
+                }
+            }
+        }
+        f = f->next;
+    }
+    return 0;
+}
+
+static void scan_needs_ptr_helper(void* key, void* value, void* ptr) {
+    (void)key;
+    struct struct_container* sc = (struct struct_container*)value;
+    int* needed = (int*)ptr;
+    struct struct_field* f = sc->fields;
+    while (f) {
+        if (f->has_default && (f->is_optional || f->is_nullable)) {
+            *needed = 1;
+            return;
+        }
+        f = f->next;
+    }
+}
+
+/* ========================================================================= */
+/* Emit enums                                                                */
+/* ========================================================================= */
+
 static void emit_enum(void* key, void* value, void* ctx_ptr) {
     (void)key;
     struct enum_container* ec = (struct enum_container*)value;
     sstr_t out = ((struct go_emit_ctx*)ctx_ptr)->output;
-    const char* ename = sstr_cstr(ec->name);
+    sstr_t ename = go_exported_name(sstr_cstr(ec->name));
 
-    /* type Color string */
     sstr_append_cstr(out, "type ");
-    sstr_append_cstr(out, ename);
-    sstr_append_cstr(out, " string\n\n");
+    sstr_append(out, ename);
+    sstr_append_cstr(out, " string\n\nconst (\n");
 
-    /* const block */
-    sstr_append_cstr(out, "const (\n");
     struct enum_value* ev = ec->values;
     while (ev) {
+        if (ev->is_deprecated) {
+            sstr_append_cstr(out, "\t// Deprecated: ");
+            sstr_append(out, ename);
+            sstr_append(out, ev->name);
+            sstr_append_cstr(out, " is deprecated.\n");
+        }
         sstr_append_cstr(out, "\t");
-        sstr_append_cstr(out, ename);
+        sstr_append(out, ename);
         sstr_append(out, ev->name);
         sstr_append_cstr(out, " ");
-        sstr_append_cstr(out, ename);
+        sstr_append(out, ename);
         sstr_append_cstr(out, " = \"");
-        sstr_append(out, ev->name);
+        go_append_escaped_str(out, ev->name);
         sstr_append_cstr(out, "\"\n");
         ev = ev->next;
     }
     sstr_append_cstr(out, ")\n\n");
+    sstr_free(ename);
 }
 
 /* ========================================================================= */
@@ -145,39 +255,41 @@ static void emit_enum(void* key, void* value, void* ctx_ptr) {
 
 static void emit_struct(struct struct_container* sc, struct go_emit_ctx* ctx) {
     sstr_t out = ctx->output;
+    sstr_t sname = go_exported_name(sstr_cstr(sc->name));
 
     sstr_append_cstr(out, "type ");
-    sstr_append(out, sc->name);
+    sstr_append(out, sname);
     sstr_append_cstr(out, " struct {\n");
+    sstr_free(sname);
 
     struct struct_field* f = sc->fields;
     while (f) {
         int needs_ptr = f->is_optional || f->is_nullable;
-        const char* jkey = json_key(f);
+        /* In Go, slices (dynamic arrays) and maps are already nilable, whereas
+         * fixed arrays [N]T and scalars/structs/enums are value types and need * */
+        int is_nilable = (f->type == FIELD_TYPE_MAP && !f->is_array) ||
+                         (f->is_array && f->array_size == 0);
 
-        /* Field name (exported) */
         sstr_t fname = go_exported_name(sstr_cstr(f->name));
+        if (f->is_deprecated) {
+            sstr_append_cstr(out, "\t// Deprecated: ");
+            sstr_append(out, fname);
+            sstr_append_cstr(out, " is deprecated.\n");
+        }
         sstr_append_cstr(out, "\t");
         sstr_append(out, fname);
         sstr_append_cstr(out, " ");
         sstr_free(fname);
 
-        /* Type */
         sstr_t ty = go_field_type(f);
-        if (needs_ptr && !f->is_array && f->type != FIELD_TYPE_MAP) {
+        if (needs_ptr && !is_nilable) {
             sstr_append_cstr(out, "*");
         }
         sstr_append(out, ty);
         sstr_free(ty);
 
-        /* JSON struct tag */
-        sstr_append_cstr(out, " `json:\"");
-        sstr_append_cstr(out, jkey);
-        if (f->is_optional) {
-            sstr_append_cstr(out, ",omitempty");
-        }
-        sstr_append_cstr(out, "\"`");
-
+        sstr_append_cstr(out, " ");
+        go_append_json_tag(out, json_key_sstr(f), f->is_optional);
         sstr_append_cstr(out, "\n");
         f = f->next;
     }
@@ -189,33 +301,23 @@ static void emit_struct(struct struct_container* sc, struct go_emit_ctx* ctx) {
 /* Emit default constructors                                                 */
 /* ========================================================================= */
 
-static int struct_has_defaults(struct struct_container* sc) {
-    struct struct_field* f = sc->fields;
-    while (f) {
-        if (f->has_default) return 1;
-        f = f->next;
-    }
-    return 0;
-}
-
 static void emit_default_func(struct struct_container* sc, struct go_emit_ctx* ctx) {
-    if (!struct_has_defaults(sc)) return;
+    if (!struct_has_defaults_recursive(sc, ctx->struct_map, 0)) return;
     sstr_t out = ctx->output;
-    const char* sname = sstr_cstr(sc->name);
+    sstr_t sname = go_exported_name(sstr_cstr(sc->name));
 
     sstr_append_cstr(out, "// New");
-    sstr_append_cstr(out, sname);
+    sstr_append(out, sname);
     sstr_append_cstr(out, " creates a ");
-    sstr_append_cstr(out, sname);
-    sstr_append_cstr(out, " with default values.\n");
-    sstr_append_cstr(out, "func New");
-    sstr_append_cstr(out, sname);
+    sstr_append(out, sname);
+    sstr_append_cstr(out, " with default values.\nfunc New");
+    sstr_append(out, sname);
     sstr_append_cstr(out, "() ");
-    sstr_append_cstr(out, sname);
-    sstr_append_cstr(out, " {\n");
-    sstr_append_cstr(out, "\treturn ");
-    sstr_append_cstr(out, sname);
+    sstr_append(out, sname);
+    sstr_append_cstr(out, " {\n\treturn ");
+    sstr_append(out, sname);
     sstr_append_cstr(out, "{\n");
+    sstr_free(sname);
 
     struct struct_field* f = sc->fields;
     while (f) {
@@ -229,67 +331,58 @@ static void emit_default_func(struct struct_container* sc, struct go_emit_ctx* c
             const char* dv = sstr_cstr(f->default_value);
             int is_opt = f->is_optional || f->is_nullable;
 
+            if (is_opt) {
+                sstr_append_cstr(out, "_jgcPtr(");
+            }
+
             if (f->type == FIELD_TYPE_SSTR) {
-                if (is_opt) {
-                    sstr_append_cstr(out, "ptrString(\"");
-                } else {
-                    sstr_append_cstr(out, "\"");
-                }
-                sstr_append_cstr(out, dv);
-                if (is_opt) {
-                    sstr_append_cstr(out, "\")");
-                } else {
-                    sstr_append_cstr(out, "\"");
-                }
+                sstr_append_of(out, "\"", 1);
+                go_append_escaped_str(out, f->default_value);
+                sstr_append_of(out, "\"", 1);
             } else if (f->type == FIELD_TYPE_BOOL) {
-                if (is_opt) {
-                    sstr_append_cstr(out, "ptrBool(");
-                    sstr_append_cstr(out, dv);
-                    sstr_append_cstr(out, ")");
-                } else {
-                    sstr_append_cstr(out, dv);
-                }
-            } else if (f->type == FIELD_TYPE_ENUM) {
-                if (is_opt) {
-                    sstr_append_cstr(out, "ptr");
-                    sstr_append_cstr(out, sstr_cstr(f->type_name));
-                    sstr_append_cstr(out, "(");
-                }
-                sstr_append_cstr(out, sstr_cstr(f->type_name));
                 sstr_append_cstr(out, dv);
-                if (is_opt) sstr_append_cstr(out, ")");
-            } else if (f->type == FIELD_TYPE_FLOAT || f->type == FIELD_TYPE_DOUBLE) {
-                if (is_opt) {
-                    sstr_append_cstr(out, f->type == FIELD_TYPE_FLOAT ? "ptrFloat32(" : "ptrFloat64(");
-                    sstr_append_cstr(out, dv);
-                    sstr_append_cstr(out, ")");
-                } else {
-                    sstr_append_cstr(out, dv);
-                }
+            } else if (f->type == FIELD_TYPE_ENUM) {
+                sstr_t et = go_exported_name(sstr_cstr(f->type_name));
+                sstr_append(out, et);
+                sstr_append_cstr(out, dv);
+                sstr_free(et);
             } else {
-                /* integer types */
-                if (is_opt) {
-                    const char* gty = go_type_for(f->type);
-                    sstr_append_cstr(out, "ptr");
-                    /* Capitalize go type for helper name */
-                    char upper = (char)toupper(gty[0]);
-                    sstr_append_of(out, &upper, 1);
-                    sstr_append_cstr(out, gty + 1);
-                    sstr_append_cstr(out, "(");
+                const char* gty = go_type_for(f->type);
+                if (is_opt && gty) {
+                    sstr_append_cstr(out, gty);
+                    sstr_append_of(out, "(", 1);
                     sstr_append_cstr(out, dv);
-                    sstr_append_cstr(out, ")");
+                    sstr_append_of(out, ")", 1);
                 } else {
                     sstr_append_cstr(out, dv);
                 }
             }
 
+            if (is_opt) {
+                sstr_append_of(out, ")", 1);
+            }
             sstr_append_cstr(out, ",\n");
+        } else if (f->type == FIELD_TYPE_STRUCT && !f->is_array &&
+                   !f->is_optional && !f->is_nullable) {
+            void* sub = NULL;
+            if (hash_map_find(ctx->struct_map, f->type_name, &sub) == HASH_MAP_OK &&
+                struct_has_defaults_recursive((struct struct_container*)sub,
+                                              ctx->struct_map, 1)) {
+                sstr_t fname = go_exported_name(sstr_cstr(f->name));
+                sstr_t tname = go_exported_name(sstr_cstr(f->type_name));
+                sstr_append_cstr(out, "\t\t");
+                sstr_append(out, fname);
+                sstr_append_cstr(out, ": New");
+                sstr_append(out, tname);
+                sstr_append_cstr(out, "(),\n");
+                sstr_free(fname);
+                sstr_free(tname);
+            }
         }
         f = f->next;
     }
 
-    sstr_append_cstr(out, "\t}\n");
-    sstr_append_cstr(out, "}\n\n");
+    sstr_append_cstr(out, "\t}\n}\n\n");
 }
 
 /* ========================================================================= */
@@ -298,151 +391,131 @@ static void emit_default_func(struct struct_container* sc, struct go_emit_ctx* c
 
 static void emit_oneof(struct oneof_container* oc, struct go_emit_ctx* ctx) {
     sstr_t out = ctx->output;
-    const char* oname = sstr_cstr(oc->name);
-    const char* tag = sstr_cstr(oc->tag_field);
+    sstr_t oname = go_exported_name(sstr_cstr(oc->name));
 
     /* Wrapper struct */
     sstr_append_cstr(out, "type ");
-    sstr_append_cstr(out, oname);
+    sstr_append(out, oname);
     sstr_append_cstr(out, " struct {\n");
-    sstr_append_cstr(out, "\tTag   string      `json:\"-\"`\n");
+    sstr_append_cstr(out, "\tTag string `json:\"-\"`\n");
 
     struct oneof_variant* v = oc->variants;
     while (v) {
         sstr_t fname = go_exported_name(sstr_cstr(v->name));
+        sstr_t vtype = go_exported_name(sstr_cstr(v->struct_type_name));
+        if (v->is_deprecated) {
+            sstr_append_cstr(out, "\t// Deprecated: ");
+            sstr_append(out, fname);
+            sstr_append_cstr(out, " is deprecated.\n");
+        }
         sstr_append_cstr(out, "\t");
         sstr_append(out, fname);
         sstr_append_cstr(out, " *");
-        sstr_append(out, v->struct_type_name);
+        sstr_append(out, vtype);
         sstr_append_cstr(out, " `json:\"-\"`\n");
         sstr_free(fname);
+        sstr_free(vtype);
         v = v->next;
     }
     sstr_append_cstr(out, "}\n\n");
 
     /* MarshalJSON */
     sstr_append_cstr(out, "func (o ");
-    sstr_append_cstr(out, oname);
-    sstr_append_cstr(out, ") MarshalJSON() ([]byte, error) {\n");
-    sstr_append_cstr(out, "\tswitch o.Tag {\n");
+    sstr_append(out, oname);
+    sstr_append_cstr(out, ") MarshalJSON() ([]byte, error) {\n\tswitch o.Tag {\n");
 
     v = oc->variants;
     while (v) {
         sstr_t fname = go_exported_name(sstr_cstr(v->name));
+        sstr_t vtype = go_exported_name(sstr_cstr(v->struct_type_name));
         sstr_append_cstr(out, "\tcase \"");
-        sstr_append(out, v->name);
-        sstr_append_cstr(out, "\":\n");
-        sstr_append_cstr(out, "\t\tif o.");
+        go_append_escaped_str(out, v->name);
+        sstr_append_cstr(out, "\":\n\t\tif o.");
         sstr_append(out, fname);
-        sstr_append_cstr(out, " == nil {\n");
-        sstr_append_cstr(out, "\t\t\treturn json.Marshal(map[string]string{\"");
-        sstr_append_cstr(out, tag);
+        sstr_append_cstr(out, " == nil {\n\t\t\treturn json.Marshal(map[string]string{\"");
+        go_append_escaped_str(out, oc->tag_field);
         sstr_append_cstr(out, "\": \"");
-        sstr_append(out, v->name);
-        sstr_append_cstr(out, "\"})\n");
-        sstr_append_cstr(out, "\t\t}\n");
+        go_append_escaped_str(out, v->name);
+        sstr_append_cstr(out, "\"})\n\t\t}\n");
 
-        /* Marshal variant fields flattened with tag */
-        sstr_append_cstr(out, "\t\ttype Alias ");
-        sstr_append(out, v->struct_type_name);
-        sstr_append_cstr(out, "\n");
-        sstr_append_cstr(out, "\t\treturn json.Marshal(&struct {\n");
-        sstr_append_cstr(out, "\t\t\tType string `json:\"");
-        sstr_append_cstr(out, tag);
-        sstr_append_cstr(out, "\"`\n");
-        sstr_append_cstr(out, "\t\t\t*Alias\n");
-        sstr_append_cstr(out, "\t\t}{Type: \"");
-        sstr_append(out, v->name);
-        sstr_append_cstr(out, "\", Alias: (*Alias)(o.");
+        /* Use _jgcAlias / JgcTag__ to avoid colliding with variant fields
+         * named Type or structs named Alias. */
+        sstr_append_cstr(out, "\t\ttype _jgcAlias ");
+        sstr_append(out, vtype);
+        sstr_append_cstr(out, "\n\t\treturn json.Marshal(&struct {\n\t\t\tJgcTag__ string ");
+        go_append_json_tag(out, oc->tag_field, 0);
+        sstr_append_cstr(out, "\n\t\t\t*_jgcAlias\n\t\t}{JgcTag__: \"");
+        go_append_escaped_str(out, v->name);
+        sstr_append_cstr(out, "\", _jgcAlias: (*_jgcAlias)(o.");
         sstr_append(out, fname);
         sstr_append_cstr(out, ")})\n");
 
         sstr_free(fname);
+        sstr_free(vtype);
         v = v->next;
     }
 
-    sstr_append_cstr(out, "\t}\n");
-    sstr_append_cstr(out, "\treturn nil, fmt.Errorf(\"unknown ");
-    sstr_append_cstr(out, oname);
-    sstr_append_cstr(out, " tag: %s\", o.Tag)\n");
-    sstr_append_cstr(out, "}\n\n");
+    sstr_append_cstr(out, "\t}\n\treturn nil, fmt.Errorf(\"unknown ");
+    sstr_append(out, oname);
+    sstr_append_cstr(out, " tag: %s\", o.Tag)\n}\n\n");
 
     /* UnmarshalJSON */
     sstr_append_cstr(out, "func (o *");
-    sstr_append_cstr(out, oname);
-    sstr_append_cstr(out, ") UnmarshalJSON(data []byte) error {\n");
-    sstr_append_cstr(out, "\tvar raw struct {\n");
-    sstr_append_cstr(out, "\t\tType string `json:\"");
-    sstr_append_cstr(out, tag);
-    sstr_append_cstr(out, "\"`\n");
-    sstr_append_cstr(out, "\t}\n");
-    sstr_append_cstr(out, "\tif err := json.Unmarshal(data, &raw); err != nil {\n");
-    sstr_append_cstr(out, "\t\treturn err\n");
-    sstr_append_cstr(out, "\t}\n");
-    sstr_append_cstr(out, "\to.Tag = raw.Type\n");
-    sstr_append_cstr(out, "\tswitch raw.Type {\n");
+    sstr_append(out, oname);
+    sstr_append_cstr(out, ") UnmarshalJSON(data []byte) error {\n"
+                          "\t*o = ");
+    sstr_append(out, oname);
+    sstr_append_cstr(out, "{}\n"
+                          "\tif string(data) == \"null\" {\n"
+                          "\t\treturn nil\n"
+                          "\t}\n"
+                          "\tvar raw struct {\n"
+                          "\t\tJgcTag__ string ");
+    go_append_json_tag(out, oc->tag_field, 0);
+    sstr_append_cstr(out, "\n\t}\n"
+                          "\tif err := json.Unmarshal(data, &raw); err != nil {\n"
+                          "\t\treturn err\n"
+                          "\t}\n"
+                          "\to.Tag = raw.JgcTag__\n"
+                          "\tswitch raw.JgcTag__ {\n");
 
     v = oc->variants;
     while (v) {
         sstr_t fname = go_exported_name(sstr_cstr(v->name));
+        sstr_t vtype = go_exported_name(sstr_cstr(v->struct_type_name));
         sstr_append_cstr(out, "\tcase \"");
-        sstr_append(out, v->name);
+        go_append_escaped_str(out, v->name);
         sstr_append_cstr(out, "\":\n");
-        sstr_append_cstr(out, "\t\to.");
-        sstr_append(out, fname);
-        sstr_append_cstr(out, " = &");
-        sstr_append(out, v->struct_type_name);
-        sstr_append_cstr(out, "{}\n");
+
+        void* vst = NULL;
+        int has_vdef = (hash_map_find(ctx->struct_map, v->struct_type_name, &vst) == HASH_MAP_OK &&
+                        struct_has_defaults_recursive((struct struct_container*)vst,
+                                                      ctx->struct_map, 0));
+        if (has_vdef) {
+            sstr_append_cstr(out, "\t\tval := New");
+            sstr_append(out, vtype);
+            sstr_append_cstr(out, "()\n\t\to.");
+            sstr_append(out, fname);
+            sstr_append_cstr(out, " = &val\n");
+        } else {
+            sstr_append_cstr(out, "\t\to.");
+            sstr_append(out, fname);
+            sstr_append_cstr(out, " = &");
+            sstr_append(out, vtype);
+            sstr_append_cstr(out, "{}\n");
+        }
         sstr_append_cstr(out, "\t\treturn json.Unmarshal(data, o.");
         sstr_append(out, fname);
         sstr_append_cstr(out, ")\n");
         sstr_free(fname);
+        sstr_free(vtype);
         v = v->next;
     }
 
-    sstr_append_cstr(out, "\tdefault:\n");
-    sstr_append_cstr(out, "\t\treturn fmt.Errorf(\"unknown ");
-    sstr_append_cstr(out, oname);
-    sstr_append_cstr(out, " tag: %s\", raw.Type)\n");
-    sstr_append_cstr(out, "\t}\n");
-    sstr_append_cstr(out, "}\n\n");
-}
-
-/* ========================================================================= */
-/* Pointer helper functions for default values                               */
-/* ========================================================================= */
-
-static void emit_ptr_helpers(sstr_t out, struct hash_map* struct_map) {
-    /* Track which helpers are needed */
-    int need_string = 0, need_bool = 0;
-    int need_int32 = 0, need_int64 = 0;
-    int need_float32 = 0, need_float64 = 0;
-    int need_int8 = 0, need_int16 = 0;
-    int need_uint8 = 0, need_uint16 = 0, need_uint32 = 0, need_uint64 = 0;
-
-    /* Scan all structs for optional/nullable fields with defaults */
-    /* For simplicity, just emit the common set */
-    (void)struct_map;
-    (void)need_string; (void)need_bool;
-    (void)need_int32; (void)need_int64;
-    (void)need_float32; (void)need_float64;
-    (void)need_int8; (void)need_int16;
-    (void)need_uint8; (void)need_uint16; (void)need_uint32; (void)need_uint64;
-
-    sstr_append_cstr(out,
-        "// Pointer helpers for optional default values.\n"
-        "func ptrString(v string) *string     { return &v }\n"
-        "func ptrBool(v bool) *bool           { return &v }\n"
-        "func ptrInt32(v int32) *int32        { return &v }\n"
-        "func ptrInt64(v int64) *int64        { return &v }\n"
-        "func ptrFloat32(v float32) *float32  { return &v }\n"
-        "func ptrFloat64(v float64) *float64  { return &v }\n"
-        "func ptrInt8(v int8) *int8           { return &v }\n"
-        "func ptrInt16(v int16) *int16        { return &v }\n"
-        "func ptrUint8(v uint8) *uint8        { return &v }\n"
-        "func ptrUint16(v uint16) *uint16     { return &v }\n"
-        "func ptrUint32(v uint32) *uint32     { return &v }\n"
-        "func ptrUint64(v uint64) *uint64     { return &v }\n\n");
+    sstr_append_cstr(out, "\tdefault:\n\t\treturn fmt.Errorf(\"unknown ");
+    sstr_append(out, oname);
+    sstr_append_cstr(out, " tag: %s\", raw.JgcTag__)\n\t}\n}\n\n");
+    sstr_free(oname);
 }
 
 /* ========================================================================= */
@@ -544,42 +617,36 @@ int gencode_go(struct hash_map* struct_map, struct hash_map* enum_map,
 
     struct go_emit_ctx ctx;
     ctx.output = output;
+    ctx.struct_map = struct_map;
     ctx.enum_map = enum_map;
     ctx.oneof_map = oneof_map;
     ctx.dep_map = dep_map;
 
-    /* File header */
     sstr_append_cstr(output,
         "// Auto-generated Go source — DO NOT EDIT.\n"
-        "// Generated by json-gen-c with --go.\n\n");
-    sstr_append_cstr(output, "package ");
+        "// Generated by json-gen-c with --go.\n\npackage ");
     sstr_append_cstr(output, package_name);
     sstr_append_cstr(output, "\n\n");
 
-    /* Imports — always include encoding/json and fmt for oneofs */
-    int has_oneofs = oneof_map->size > 0;
-    sstr_append_cstr(output, "import (\n");
-    sstr_append_cstr(output, "\t\"encoding/json\"\n");
-    if (has_oneofs) {
-        sstr_append_cstr(output, "\t\"fmt\"\n");
-    }
-    sstr_append_cstr(output, ")\n\n");
-
-    /* Ensure json is used even without oneofs (struct tags use it implicitly,
-       but the import is needed for tests that call json.Marshal). We suppress
-       the unused import warning with a blank identifier if no oneofs. */
-    if (!has_oneofs) {
-        sstr_append_cstr(output, "var _ = json.Marshal // ensure import\n\n");
+    if (oneof_map->size > 0) {
+        sstr_append_cstr(output,
+            "import (\n"
+            "\t\"encoding/json\"\n"
+            "\t\"fmt\"\n"
+            ")\n\n");
     }
 
-    /* Pointer helpers for optional defaults */
-    emit_ptr_helpers(output, struct_map);
+    int need_ptr = 0;
+    hash_map_for_each(struct_map, scan_needs_ptr_helper, &need_ptr);
+    if (need_ptr) {
+        sstr_append_cstr(output,
+            "// Generic pointer helper for optional/nullable default values.\n"
+            "func _jgcPtr[T any](v T) *T { return &v }\n\n");
+    }
 
-    /* 1) Emit enums */
     hash_map_for_each(enum_map, emit_enum, &ctx);
     hash_map_for_each(enum_map, mark_enum_emitted, dep_map);
 
-    /* 2) Emit structs and oneofs in dependency order */
     int total = (int)struct_map->size + (int)oneof_map->size;
     for (int round = 0; round < total; ++round) {
         struct dep_emit_ctx dctx;
